@@ -184,8 +184,26 @@ async fn info_never_wakes_a_collector() {
 // Load-bearing invariant (all platforms): no emitted field is undocumented.
 #[tokio::test]
 async fn every_emitted_field_is_documented() {
-    for plugin in ["mem", "fs"] {
-        let router = build_router(AppState::new(Config::default()));
+    let config = || Config::from_toml("[plugins.irq]\nenabled = true\n").unwrap();
+    for plugin in [
+        "core",
+        "cpu",
+        "diskio",
+        "fs",
+        "ip",
+        "irq",
+        "load",
+        "mem",
+        "memswap",
+        "network",
+        "now",
+        "percpu",
+        "quicklook",
+        "system",
+        "uptime",
+        "version",
+    ] {
+        let router = build_router(AppState::new(config()));
         let data_resp = router
             .oneshot(
                 Request::get(format!("/api/5/{plugin}"))
@@ -198,23 +216,32 @@ async fn every_emitted_field_is_documented() {
             .await
             .unwrap();
         let data: Value = serde_json::from_slice(&bytes).unwrap();
-        let (_, schema) = info(Config::default(), plugin).await;
+        let (_, schema) = info(config(), plugin).await;
         let described: std::collections::HashSet<&str> = schema
             .as_object()
             .unwrap()
             .keys()
             .map(String::as_str)
             .collect();
-        // Scalar: fields at top level. Collection: under "data"[0].
-        let sample = data.get("data").and_then(|d| d.get(0)).unwrap_or(&data);
-        for key in sample.as_object().unwrap().keys() {
-            if key == "time_since_update" || key == "_levels" {
-                continue;
+        // Scalar: fields at top level. Collection: every item under "data",
+        // plus any extra envelope metadata (percpu's render hints).
+        let mut samples: Vec<&Value> = vec![&data];
+        if let Some(items) = data.get("data").and_then(Value::as_array) {
+            samples.extend(items);
+        }
+        for sample in samples {
+            for key in sample.as_object().unwrap().keys() {
+                if matches!(
+                    key.as_str(),
+                    "time_since_update" | "_levels" | "_key" | "data"
+                ) {
+                    continue;
+                }
+                assert!(
+                    described.contains(key.as_str()),
+                    "{plugin}.{key} undocumented"
+                );
             }
-            assert!(
-                described.contains(key.as_str()),
-                "{plugin}.{key} undocumented"
-            );
         }
     }
 }

@@ -13,15 +13,22 @@
 //! fresh request and keeps running, or it removed itself first and the
 //! request spawns a fresh collector.
 
+use crate::plugins::core::CorePlugin;
 use crate::plugins::cpu::CpuPlugin;
 use crate::plugins::diskio::DiskioPlugin;
 use crate::plugins::fs::FsPlugin;
+use crate::plugins::ip::IpPlugin;
+use crate::plugins::irq::IrqPlugin;
 use crate::plugins::load::LoadPlugin;
 use crate::plugins::mem::MemPlugin;
 use crate::plugins::memswap::MemSwapPlugin;
 use crate::plugins::network::NetworkPlugin;
+use crate::plugins::now::NowPlugin;
+use crate::plugins::percpu::PercpuPlugin;
+use crate::plugins::quicklook::QuicklookPlugin;
 use crate::plugins::system::SystemPlugin;
 use crate::plugins::uptime::UptimePlugin;
+use crate::plugins::version::VersionPlugin;
 use crate::plugins::{Plugin, PluginId};
 use crate::state::{AppState, Collector};
 use bytes::Bytes;
@@ -115,6 +122,27 @@ fn spawn_plugin(app: &Arc<AppState>, id: PluginId, ready: watch::Sender<bool>) {
         }
         PluginId::Uptime => {
             tokio::spawn(plugin_loop(UptimePlugin::new(&app.config), app, ready));
+        }
+        PluginId::Core => {
+            tokio::spawn(plugin_loop(CorePlugin::new(&app.config), app, ready));
+        }
+        PluginId::Ip => {
+            tokio::spawn(plugin_loop(IpPlugin::new(&app.config), app, ready));
+        }
+        PluginId::Irq => {
+            tokio::spawn(plugin_loop(IrqPlugin::new(&app.config), app, ready));
+        }
+        PluginId::Now => {
+            tokio::spawn(plugin_loop(NowPlugin::new(&app.config), app, ready));
+        }
+        PluginId::Percpu => {
+            tokio::spawn(plugin_loop(PercpuPlugin::new(&app.config), app, ready));
+        }
+        PluginId::Quicklook => {
+            tokio::spawn(plugin_loop(QuicklookPlugin::new(&app.config), app, ready));
+        }
+        PluginId::Version => {
+            tokio::spawn(plugin_loop(VersionPlugin::new(&app.config), app, ready));
         }
     }
 }

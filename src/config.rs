@@ -12,9 +12,17 @@ use std::time::Duration;
 
 /// Plugins known to this build. A `[plugins.<name>]` section for any other
 /// name is an operator typo and must fail loudly, not be silently ignored.
-pub const KNOWN_PLUGINS: [&str; 9] = [
-    "cpu", "diskio", "fs", "load", "mem", "memswap", "network", "system", "uptime",
-];
+pub fn known_plugins() -> impl Iterator<Item = &'static str> {
+    PluginId::ALL.into_iter().map(PluginId::as_str)
+}
+
+/// `[plugins.quicklook].list` vocabulary (Glances `AVAILABLE_STATS_LIST`).
+/// `gpu_*` are accepted for config compatibility; glances-rs has no GPU
+/// plugin, so they never produce a value.
+pub const QUICKLOOK_STATS: [&str; 6] = ["cpu", "mem", "swap", "load", "gpu_mem", "gpu_proc"];
+
+/// Default `[plugins.quicklook].list` (Glances `DEFAULT_STATS_LIST`).
+pub const QUICKLOOK_DEFAULT_STATS: [&str; 3] = ["cpu", "mem", "load"];
 
 /// Same default port as the Glances REST server.
 const DEFAULT_PORT: u16 = 61208;
@@ -185,6 +193,30 @@ pub struct PluginConfig {
     /// Per-plugin hysteresis window override; uniform over all items
     /// (spec §5.3). `None` falls back to `[alerts].min_duration_seconds`.
     pub min_duration_seconds: Option<f64>,
+
+    // ---- Plugin-specific options. Each is accepted only in the section of
+    // ---- the plugin it belongs to (see `PLUGIN_OPTIONS`).
+    /// `now`: C `strftime` format of the `custom` field (Glances
+    /// `[global] strftime_format`).
+    pub strftime_format: Option<String>,
+    /// `percpu` (also read by `quicklook`): cores shown before the rest are
+    /// collapsed into a mean row (Glances `[percpu] max_cpu_display`).
+    pub max_cpu_display: Option<usize>,
+    /// `quicklook`: bars to draw, in order (Glances `[quicklook] list`).
+    pub list: Option<Vec<String>>,
+    /// `quicklook`: bar fill character (Glances `[quicklook] bar_char`).
+    pub bar_char: Option<String>,
+}
+
+/// `(option, owning plugin)` for every plugin-specific option, so a key put
+/// in the wrong section fails at startup instead of being silently ignored.
+fn plugin_options(p: &PluginConfig) -> [(&'static str, &'static str, bool); 4] {
+    [
+        ("strftime_format", "now", p.strftime_format.is_some()),
+        ("max_cpu_display", "percpu", p.max_cpu_display.is_some()),
+        ("list", "quicklook", p.list.is_some()),
+        ("bar_char", "quicklook", p.bar_char.is_some()),
+    ]
 }
 
 impl Config {
@@ -229,12 +261,20 @@ impl Config {
             ));
         }
         for (name, plugin) in &self.plugins {
-            if !KNOWN_PLUGINS.contains(&name.as_str()) {
+            if PluginId::parse(name).is_none() {
                 return Err(ConfigError::Invalid(format!(
                     "unknown plugin section [plugins.{name}] (known plugins: {})",
-                    KNOWN_PLUGINS.join(", ")
+                    known_plugins().collect::<Vec<_>>().join(", ")
                 )));
             }
+            for (option, owner, set) in plugin_options(plugin) {
+                if set && name != owner {
+                    return Err(ConfigError::Invalid(format!(
+                        "plugins.{name}.{option} is not a {name} option (it belongs in [plugins.{owner}])"
+                    )));
+                }
+            }
+            validate_plugin_options(name, plugin)?;
             if let Some(refresh) = plugin.refresh
                 && !(refresh.is_finite() && refresh > 0.0)
             {
@@ -302,12 +342,15 @@ impl Config {
         Ok(())
     }
 
-    /// Collection period for a plugin (per-plugin override or global).
+    /// Collection period for a plugin: the operator's per-plugin override,
+    /// else the plugin's own default (`PluginId::default_refresh`), else
+    /// the global `collect.refresh`.
     pub fn refresh_for(&self, plugin: &str) -> Duration {
         let secs = self
             .plugins
             .get(plugin)
             .and_then(|p| p.refresh)
+            .or_else(|| PluginId::parse(plugin).and_then(PluginId::default_refresh))
             .unwrap_or(self.collect.refresh);
         Duration::from_secs_f64(secs)
     }
@@ -325,8 +368,52 @@ impl Config {
         self.plugins
             .get(plugin)
             .and_then(|p| p.enabled)
-            .unwrap_or(true)
+            .unwrap_or_else(|| PluginId::parse(plugin).is_some_and(PluginId::enabled_by_default))
     }
+
+    /// Typed view of a plugin's section (empty defaults when absent).
+    pub fn plugin(&self, plugin: &str) -> Option<&PluginConfig> {
+        self.plugins.get(plugin)
+    }
+}
+
+/// Value checks for the plugin-specific options (ownership is checked by
+/// the caller).
+fn validate_plugin_options(name: &str, p: &PluginConfig) -> Result<(), ConfigError> {
+    let invalid = |msg: String| Err(ConfigError::Invalid(msg));
+    if p.max_cpu_display == Some(0) {
+        return invalid(format!("plugins.{name}.max_cpu_display must be at least 1"));
+    }
+    if let Some(list) = &p.list {
+        if list.is_empty() {
+            return invalid(format!("plugins.{name}.list must not be empty"));
+        }
+        if let Some(bad) = list.iter().find(|s| !QUICKLOOK_STATS.contains(&s.as_str())) {
+            return invalid(format!(
+                "plugins.{name}.list: unknown stat {bad:?} (available: {})",
+                QUICKLOOK_STATS.join(", ")
+            ));
+        }
+    }
+    if p.bar_char.as_deref() == Some("") {
+        return invalid(format!("plugins.{name}.bar_char must not be empty"));
+    }
+    if let Some(format) = &p.strftime_format {
+        if format.is_empty() {
+            return invalid(format!("plugins.{name}.strftime_format must not be empty"));
+        }
+        if let Err(bad) = crate::plugins::now::check_strftime_format(format) {
+            return invalid(format!(
+                "plugins.{name}.strftime_format: unsupported {bad} (allowed conversions: %{})",
+                crate::plugins::now::STRFTIME_SPECIFIERS
+                    .chars()
+                    .map(String::from)
+                    .collect::<Vec<_>>()
+                    .join(" %")
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// First match wins (order frozen in docs/api.md §7). An explicit path
@@ -531,6 +618,51 @@ mod tests {
             Config::from_toml("[plugins.cpus]\nrefresh = 1.0"),
             Err(ConfigError::Invalid(_))
         ));
+    }
+
+    fn invalid(toml: &str) -> String {
+        match Config::from_toml(toml) {
+            Err(ConfigError::Invalid(msg)) => msg,
+            other => panic!("expected Invalid for {toml:?}, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn plugin_options_belong_to_their_plugin() {
+        let msg = invalid("[plugins.cpu]\nmax_cpu_display = 2");
+        assert!(msg.contains("[plugins.percpu]"), "{msg}");
+        let msg = invalid("[plugins.mem]\nbar_char = \"#\"");
+        assert!(msg.contains("[plugins.quicklook]"), "{msg}");
+        assert!(Config::from_toml("[plugins.percpu]\nmax_cpu_display = 2").is_ok());
+    }
+
+    #[test]
+    fn plugin_option_values_are_validated() {
+        invalid("[plugins.percpu]\nmax_cpu_display = 0");
+        invalid("[plugins.quicklook]\nlist = []");
+        invalid("[plugins.quicklook]\nlist = [\"cpu\", \"gpu\"]");
+        invalid("[plugins.quicklook]\nbar_char = \"\"");
+        invalid("[plugins.now]\nstrftime_format = \"%Q\"");
+        assert!(Config::from_toml("[plugins.quicklook]\nlist = [\"swap\", \"gpu_mem\"]").is_ok());
+        assert!(Config::from_toml("[plugins.now]\nstrftime_format = \"%H:%M\"").is_ok());
+    }
+
+    #[test]
+    fn irq_is_disabled_unless_enabled() {
+        assert!(!Config::default().plugin_enabled("irq"));
+        assert!(Config::default().plugin_enabled("percpu"));
+        let config = Config::from_toml("[plugins.irq]\nenabled = true").unwrap();
+        assert!(config.plugin_enabled("irq"));
+    }
+
+    #[test]
+    fn plugin_default_refresh_sits_between_override_and_global() {
+        let config = Config::default();
+        assert_eq!(config.refresh_for("core"), Duration::from_secs(60));
+        assert_eq!(config.refresh_for("ip"), Duration::from_secs(60));
+        assert_eq!(config.refresh_for("now"), Duration::from_secs(2));
+        let config = Config::from_toml("[plugins.ip]\nrefresh = 5.0").unwrap();
+        assert_eq!(config.refresh_for("ip"), Duration::from_secs(5));
     }
 
     #[test]

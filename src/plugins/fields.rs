@@ -36,6 +36,8 @@ pub enum Unit {
     Bool,
     StringT,
     Seconds,
+    Hertz,
+    NumberPerSec,
 }
 
 impl Unit {
@@ -50,6 +52,8 @@ impl Unit {
             Unit::Bool => "bool",
             Unit::StringT => "string",
             Unit::Seconds => "seconds",
+            Unit::Hertz => "hertz",
+            Unit::NumberPerSec => "numberpersecond",
         }
     }
 }
@@ -398,6 +402,94 @@ const NETWORK_FIELDS: &[FieldInfo] = &[
     FieldInfo::new("hidden", "Display-filter flag mirroring Glances v5's hide_zero filter. glances-rs filters interfaces/disks by name (removing them), so no value-based hiding applies and this is always false; emitted for payload-shape parity.", Unit::Bool).internal(),
 ];
 
+const CORE_FIELDS: &[FieldInfo] = &[
+    FieldInfo::new(
+        "phys",
+        "Number of physical cores (hyper-thread CPUs excluded).",
+        Unit::Number,
+    ),
+    FieldInfo::new(
+        "log",
+        "Number of logical CPU cores (physical cores × threads per core).",
+        Unit::Number,
+    ),
+];
+
+const NOW_FIELDS: &[FieldInfo] = &[
+    FieldInfo::new("custom", "Current date in custom format.", Unit::StringT),
+    FieldInfo::new("iso", "Current date in ISO 8601 format.", Unit::StringT),
+];
+
+const VERSION_FIELDS: &[FieldInfo] = &[FieldInfo::new(
+    "version",
+    "Server version (glances-rs reports its own version, not a Glances one).",
+    Unit::StringT,
+)];
+
+const IP_FIELDS: &[FieldInfo] = &[
+    FieldInfo::new("address", "Private IP address.", Unit::StringT),
+    FieldInfo::new("mask", "Private IP mask.", Unit::StringT),
+    FieldInfo::new("mask_cidr", "Private IP mask in CIDR format.", Unit::Number),
+    FieldInfo::new("gateway", "Private IP gateway.", Unit::StringT),
+];
+
+const IRQ_FIELDS: &[FieldInfo] = &[
+    FieldInfo::new(
+        "irq_line",
+        "IRQ line name, suffixed with the device alias when numeric.",
+        Unit::StringT,
+    )
+    .pk(),
+    FieldInfo::new(
+        "irq_rate",
+        "Interrupts per second on this line.",
+        Unit::NumberPerSec,
+    )
+    .rate()
+    .short("Rate/s"),
+];
+
+/// percpu colours its cells (watched, never prominent) but never alerts
+/// (`PluginId::emits_alerts`); only `user`/`system` carry built-in defaults.
+const PERCPU_FIELDS: &[FieldInfo] = &[
+    FieldInfo::new("cpu_number", "CPU core number (zero-based logical core index).", Unit::Number).pk(),
+    FieldInfo::new("total", "Sum of CPU percentages (except idle) for this core.", Unit::Percent).watched_high(false),
+    FieldInfo::new("system", "Percent time spent in kernel space on this core. System CPU time is the time spent running code in the operating system kernel.", Unit::Percent).watched_high(false).defaults(50.0, 70.0, 90.0),
+    FieldInfo::new("user", "Percent time spent in user space on this core. User CPU time is the time spent on the processor running the program's code.", Unit::Percent).watched_high(false).defaults(50.0, 70.0, 90.0),
+    FieldInfo::new("idle", "Percent time this core was idle.", Unit::Percent).watched_high(false),
+    FieldInfo::new("iowait", "(Linux) Percent time this core spent waiting for I/O operations to complete.", Unit::Percent).watched_high(false),
+    FieldInfo::new("irq", "(Linux and BSD) Percent time this core spent servicing hardware/software interrupts.", Unit::Percent).watched_high(false),
+    FieldInfo::new("softirq", "(Linux) Percent time this core spent handling software interrupts.", Unit::Percent),
+    FieldInfo::new("nice", "(UNIX) Percent time this core spent on niced user-level processes.", Unit::Percent).watched_high(false),
+    FieldInfo::new("steal", "(Linux) Percentage of time this virtual CPU waited for a real CPU while the hypervisor was servicing another virtual processor.", Unit::Percent).watched_high(false),
+    FieldInfo::new("guest", "(Linux) Percent of time this core spent running a virtual CPU for guest OSes.", Unit::Percent).watched_high(false),
+    FieldInfo::new("guest_nice", "(Linux) Percent of time this core spent running a niced guest virtual CPU.", Unit::Percent),
+    FieldInfo::new("dpc", "(Windows) Percent of time this core spent handling deferred procedure calls.", Unit::Percent).watched_high(false),
+    FieldInfo::new("interrupt", "(Windows) Percent of time this core spent handling software interrupts.", Unit::Percent).watched_high(false),
+    FieldInfo::new("max_cpu_display", "Maximum number of CPU cores displayed before the mean row ([percpu] max_cpu_display).", Unit::Number).internal(),
+    FieldInfo::new("thresholds", "Effective [percpu] thresholds per column, used to colour the CPU* mean row.", Unit::StringT).internal(),
+    FieldInfo::new("stat_fields", "OS-specific stat columns, in the order the TUI renders them (define_headers_from_os).", Unit::StringT).internal(),
+];
+
+/// quicklook colours its bars but never alerts (`PluginId::emits_alerts`):
+/// the same signals are alerted on by cpu/mem/memswap/load.
+const QUICKLOOK_FIELDS: &[FieldInfo] = &[
+    FieldInfo::new("cpu", "CPU percent usage.", Unit::Percent).watched_high(false).defaults(50.0, 70.0, 90.0),
+    FieldInfo::new("mem", "MEM percent usage.", Unit::Percent).watched_high(false).defaults(50.0, 70.0, 90.0),
+    FieldInfo::new("swap", "SWAP percent usage.", Unit::Percent).watched_high(false).defaults(50.0, 70.0, 90.0),
+    FieldInfo::new("load", "LOAD percent usage (15 min, normalized by core count).", Unit::Percent).watched_high(false).defaults(50.0, 70.0, 90.0),
+    FieldInfo::new("percpu", "Per-core CPU usage (list of {cpu_number, total, level}).", Unit::Percent).internal(),
+    FieldInfo::new("percpu_other", "Mean + level of the CPU cores hidden by max_cpu_display ({total, level}), or None when every core is shown.", Unit::Percent).internal(),
+    FieldInfo::new("max_cpu_display", "Number of per-core bars shown before collapsing the rest into percpu_other ([percpu] max_cpu_display).", Unit::Number).internal(),
+    FieldInfo::new("cpu_log_core", "Number of logical CPU cores.", Unit::Number).internal(),
+    FieldInfo::new("cpu_phys_core", "Number of physical CPU cores.", Unit::Number).internal(),
+    FieldInfo::new("cpu_name", "CPU name.", Unit::StringT).internal(),
+    FieldInfo::new("cpu_hz_current", "CPU current frequency (Hz).", Unit::Hertz).internal(),
+    FieldInfo::new("cpu_hz", "CPU max frequency (Hz).", Unit::Hertz).internal(),
+    FieldInfo::new("stats_list", "Stats displayed as bars, in display order ([quicklook] list).", Unit::StringT).internal(),
+    FieldInfo::new("bar_char", "Character used to fill the bars ([quicklook] bar_char).", Unit::StringT).internal(),
+];
+
 /// Glances v5's built-in thresholds for `field`, if it has any. Only consulted
 /// when `[alerts] use_builtin_defaults` is on (see `alerts::effective_global`).
 pub fn builtin_thresholds(id: PluginId, field: &str) -> Option<Thresholds> {
@@ -421,6 +513,13 @@ pub fn fields(id: PluginId) -> &'static [FieldInfo] {
         PluginId::MemSwap => MEMSWAP_FIELDS,
         PluginId::Fs => FS_FIELDS,
         PluginId::Diskio => DISKIO_FIELDS,
+        PluginId::Core => CORE_FIELDS,
+        PluginId::Now => NOW_FIELDS,
+        PluginId::Version => VERSION_FIELDS,
+        PluginId::Ip => IP_FIELDS,
+        PluginId::Irq => IRQ_FIELDS,
+        PluginId::Percpu => PERCPU_FIELDS,
+        PluginId::Quicklook => QUICKLOOK_FIELDS,
     }
 }
 
@@ -470,6 +569,22 @@ mod tests {
                 false,
                 Some("bytes_speed_rate_per_sec"),
             ),
+            // Colour-only (never journaled — `PluginId::emits_alerts`).
+            (PluginId::Percpu, "total", false, None),
+            (PluginId::Percpu, "system", false, None),
+            (PluginId::Percpu, "user", false, None),
+            (PluginId::Percpu, "idle", false, None),
+            (PluginId::Percpu, "iowait", false, None),
+            (PluginId::Percpu, "irq", false, None),
+            (PluginId::Percpu, "nice", false, None),
+            (PluginId::Percpu, "steal", false, None),
+            (PluginId::Percpu, "guest", false, None),
+            (PluginId::Percpu, "dpc", false, None),
+            (PluginId::Percpu, "interrupt", false, None),
+            (PluginId::Quicklook, "cpu", false, None),
+            (PluginId::Quicklook, "mem", false, None),
+            (PluginId::Quicklook, "swap", false, None),
+            (PluginId::Quicklook, "load", false, None),
         ];
         let mut got: Vec<(PluginId, &str, bool, Option<&str>)> = Vec::new();
         for id in PluginId::ALL {
@@ -514,6 +629,8 @@ mod tests {
         assert_eq!(Unit::BitPerSec.as_str(), "bitpersecond");
         assert_eq!(Unit::Float.as_str(), "float");
         assert_eq!(Unit::Seconds.as_str(), "seconds");
+        assert_eq!(Unit::Hertz.as_str(), "hertz");
+        assert_eq!(Unit::NumberPerSec.as_str(), "numberpersecond");
     }
 
     #[test]

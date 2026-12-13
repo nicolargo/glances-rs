@@ -676,6 +676,43 @@ existing suite stays green (additive only, no existing field value changed).
 `short_name`s and `/api/5/all/info` field-for-field; `make check` green;
 version bumped to `0.4.2`.
 
+# Next — seven more Glances plugins (`core`, `percpu`, `now`, `version`, `ip`, `irq`, `quicklook`)
+
+> Payloads follow the Glances `develop` branch (v5.0 released; `develop-v5`
+> is gone): `glances/plugins/*/model.py`. Full schemas: `docs/api.md`
+> §5.10–§5.16.
+
+- [x] **`core`** — scalar, `phys`/`log` core counts read once; default
+      refresh 60 s via the new `PluginId::default_refresh` (precedence:
+      `[plugins.<name>].refresh` > plugin default > `collect.refresh`).
+- [x] **`version`** — scalar; reports glances-rs's own version (documented
+      divergence).
+- [x] **`now`** — scalar `iso`/`custom`, through the platform C library's
+      `localtime` + `strftime` (exact Python parity, no date/time crate;
+      `libc` becomes an all-target dependency, already in the tree).
+      `[plugins.now].strftime_format` is validated against the C99 set at
+      startup (an unknown conversion aborts on Windows).
+- [x] **`percpu`** — rate collection keyed by `cpu_number`, `/proc/stat`
+      `cpuN` diff on Linux, `sysinfo` per-core usage elsewhere; envelope
+      metadata `max_cpu_display`/`stat_fields`/`thresholds`.
+- [x] **`irq`** — Linux-only rate collection keyed by `irq_line`, full
+      sorted series, show/hide; **disabled by default** via the new
+      `PluginId::enabled_by_default`.
+- [x] **`quicklook`** — rate scalar composite (cpu/mem/swap/load, per-core
+      bars with `level`, `percpu_other`, CPU name/frequency, display
+      settings). No GPU plugin, so no `gpu_*`.
+- [x] **`ip`** — private address/mask/CIDR only. **Public IP dropped**
+      (maintainer decision 2026-12-13): no outbound call, no HTTP/TLS client.
+- [x] **Colour-only alerting** — `PluginId::emits_alerts`: `percpu` and
+      `quicklook` fill `_levels` but never write to `/api/5/alert` (Glances
+      `EMITS_ALERTS = False`).
+- [x] Plugin-specific config keys (`strftime_format`, `max_cpu_display`,
+      `list`, `bar_char`) are rejected outside their own section.
+
+**Footprint** (4-vCPU VM, `/api/5/all`, default config): RSS at rest 3.3 →
+3.4 MiB, peak at 10 req/s 3.9 → 4.1 MiB with 15 plugins instead of 9; release
+binary 1.86 → 1.96 MB.
+
 ## Out of scope (deferred beyond v0.3.0)
 
 Tracked for later iterations, deliberately **not** in v0.3.0:

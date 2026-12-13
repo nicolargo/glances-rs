@@ -69,6 +69,37 @@ pub fn parse_proc_stat(content: &str) -> Option<CpuSample> {
     seen_cpu.then_some(s)
 }
 
+/// Per-core cumulative jiffies from the `cpuN` lines of `/proc/stat`, in
+/// file order — the order psutil's `cpu_times(percpu=True)` uses, so the
+/// vector index is Glances' `cpu_number`. Only the jiffy fields are filled.
+pub fn parse_proc_stat_percpu(content: &str) -> Vec<CpuSample> {
+    content
+        .lines()
+        .filter(|l| l.starts_with("cpu") && l.as_bytes().get(3).is_some_and(u8::is_ascii_digit))
+        .filter_map(|line| {
+            let v: Vec<u64> = line
+                .split_whitespace()
+                .skip(1)
+                .filter_map(|x| x.parse().ok())
+                .collect();
+            let at = |i: usize| v.get(i).copied().unwrap_or(0);
+            (v.len() >= 4).then(|| CpuSample {
+                user: at(0),
+                nice: at(1),
+                system: at(2),
+                idle: at(3),
+                iowait: at(4),
+                irq: at(5),
+                softirq: at(6),
+                steal: at(7),
+                guest: at(8),
+                guest_nice: at(9),
+                ..CpuSample::default()
+            })
+        })
+        .collect()
+}
+
 /// Per-category CPU percentages from two cumulative samples, following the
 /// psutil/Glances semantics: the denominator is the total jiffy delta, and
 /// `guest`/`guest_nice` are subtracted from `user`/`nice` because the
@@ -86,6 +117,8 @@ pub struct CpuPercents {
     pub irq: f64,
     pub steal: f64,
     pub guest: f64,
+    pub softirq: f64,
+    pub guest_nice: f64,
 }
 
 pub fn cpu_percents(prev: &CpuSample, cur: &CpuSample) -> CpuPercents {
@@ -115,6 +148,8 @@ pub fn cpu_percents(prev: &CpuSample, cur: &CpuSample) -> CpuPercents {
         irq: pct(irq),
         steal: pct(steal),
         guest: pct(guest),
+        softirq: pct(softirq),
+        guest_nice: pct(guest_nice),
     }
 }
 
@@ -479,6 +514,87 @@ pub fn parse_os_release(content: &str) -> String {
     format!("{name} {version}").trim().to_string()
 }
 
+// ---------------------------------------------------------------------------
+// /proc/interrupts — per-line interrupt counters
+// ---------------------------------------------------------------------------
+
+/// `(irq_line, cumulative count)` per `/proc/interrupts` line, following
+/// Glances v5 `parse_interrupts`: the header's column count gives the number
+/// of per-CPU counters; a numeric line name gets the device alias (last
+/// column) appended; a line without counters counts 0.
+pub fn parse_interrupts(content: &str) -> Vec<(String, u64)> {
+    let mut lines = content.lines();
+    let Some(header) = lines.next() else {
+        return Vec::new();
+    };
+    let cpus = header.split_whitespace().count();
+    lines
+        .filter_map(|line| {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            let first = *parts.first()?;
+            let mut name = first.replace(':', "");
+            if !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()) {
+                name.push('_');
+                name.push_str(parts[parts.len() - 1]);
+            }
+            let counters = parts.iter().skip(1).take(cpus);
+            // Python's sum(map(int, ...)) fails as a whole on any non-number.
+            let total = counters
+                .map(|x| x.parse::<u64>())
+                .try_fold(0u64, |acc, n| n.map(|n| acc.saturating_add(n)))
+                .unwrap_or(0);
+            Some((name, total))
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// CPU identity and frequency (quicklook)
+// ---------------------------------------------------------------------------
+
+/// First `model name` of `/proc/cpuinfo` (Glances `_cpu_name`).
+pub fn parse_cpu_model_name(cpuinfo: &str) -> Option<String> {
+    cpuinfo
+        .lines()
+        .find(|l| l.starts_with("model name"))
+        .and_then(|l| l.split_once(':'))
+        .map(|(_, v)| v.trim().to_string())
+}
+
+/// Mean of a per-policy cpufreq file (kHz) over every
+/// `/sys/devices/system/cpu/cpufreq/policy*`, in Hz — psutil's
+/// `cpu_freq(percpu=False)` averaging. `None` when cpufreq is absent
+/// (VMs, containers without /sys).
+pub fn cpufreq_mean_hz(file: &str) -> Option<u64> {
+    let dir = std::fs::read_dir("/sys/devices/system/cpu/cpufreq").ok()?;
+    let mut sum = 0u64;
+    let mut n = 0u64;
+    for entry in dir.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with("policy") {
+            continue;
+        }
+        if let Some(khz) = std::fs::read_to_string(entry.path().join(file))
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+        {
+            sum += khz;
+            n += 1;
+        }
+    }
+    (n > 0).then(|| sum / n * 1000)
+}
+
+/// Mean `cpu MHz` of `/proc/cpuinfo`, in Hz — psutil's fallback when
+/// cpufreq is unavailable.
+pub fn parse_cpuinfo_mhz_hz(cpuinfo: &str) -> Option<u64> {
+    let mhz: Vec<f64> = cpuinfo
+        .lines()
+        .filter(|l| l.starts_with("cpu MHz"))
+        .filter_map(|l| l.split_once(':')?.1.trim().parse().ok())
+        .collect();
+    (!mhz.is_empty()).then(|| (mhz.iter().sum::<f64>() / mhz.len() as f64 * 1_000_000.0) as u64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -675,5 +791,76 @@ ID=ubuntu
         assert_eq!(super::speed_capacity_bytes_per_dir(1000), 125_000_000);
         // unknown / down link -> 0.
         assert_eq!(super::speed_capacity_bytes_per_dir(0), 0);
+    }
+
+    #[test]
+    fn parse_percpu_reads_cpun_lines_in_order() {
+        let content = "\
+cpu  10 0 10 80 0 0 0 0 0 0
+cpu0 5 0 5 40 1 2 3 4 5 6
+cpu1 5 0 5 40 0 0 0 0 0 0
+intr 123
+";
+        let v = parse_proc_stat_percpu(content);
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[0].idle, 40);
+        assert_eq!(v[0].guest_nice, 6);
+        assert_eq!(v[1].user, 5);
+    }
+
+    #[test]
+    fn cpu_percents_include_softirq_and_guest_nice() {
+        let prev = CpuSample::default();
+        let cur = CpuSample {
+            user: 20,
+            nice: 10,
+            system: 10,
+            idle: 40,
+            softirq: 20,
+            guest: 10,
+            guest_nice: 5,
+            ..CpuSample::default()
+        };
+        let p = cpu_percents(&prev, &cur);
+        assert_eq!(p.softirq, 20.0);
+        assert_eq!(p.guest_nice, 5.0);
+        assert_eq!(p.user, 10.0); // guest subtracted
+        assert_eq!(p.total, 60.0);
+    }
+
+    #[test]
+    fn parse_interrupts_matches_glances() {
+        let content = "\
+           CPU0       CPU1
+  0:         44          1   IO-APIC   2-edge      timer
+  1:      44487        341   IO-APIC   1-edge      i8042
+LOC:   33549868   22394684   Local timer interrupts
+ERR:          0
+MIS:          x
+";
+        let v = parse_interrupts(content);
+        assert_eq!(
+            v,
+            vec![
+                ("0_timer".to_string(), 45),
+                ("1_i8042".to_string(), 44828),
+                ("LOC".to_string(), 55944552),
+                ("ERR".to_string(), 0),
+                ("MIS".to_string(), 0),
+            ]
+        );
+        assert!(parse_interrupts("").is_empty());
+    }
+
+    #[test]
+    fn cpuinfo_name_and_mhz() {
+        let info = "processor : 0\nmodel name\t: Intel(R) Xeon(R)\ncpu MHz\t\t: 2000.000\n\
+processor : 1\nmodel name\t: Intel(R) Xeon(R)\ncpu MHz\t\t: 3000.000\n";
+        assert_eq!(
+            parse_cpu_model_name(info).as_deref(),
+            Some("Intel(R) Xeon(R)")
+        );
+        assert_eq!(parse_cpuinfo_mhz_hz(info), Some(2_500_000_000));
+        assert_eq!(parse_cpuinfo_mhz_hz(""), None);
     }
 }
