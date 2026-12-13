@@ -17,7 +17,7 @@
 | `/api/5/{plugin}/limits` | GET    | The thresholds in force for the plugin's watched fields, keyed by field (§8.4) | `200` always, `404` unknown/disabled plugin; never `503` — read-only, does not wake or wait on a collector |
 | `/api/5/all/limits`      | GET    | Object: `{ "<plugin>": <limits>, … }` for every registered plugin that has at least one limit in force (§8.4) | `200` always (`{}` when none); never `503` |
 | `/api/5/all`             | GET    | Object: `{ "<plugin>": <envelope>, … }` | `200` (possibly partial — see §3) |
-| `/api/5/pluginslist`     | GET    | Sorted array of plugin names: `["cpu","diskio","fs","load","mem","memswap","network","system","uptime"]` | `200` |
+| `/api/5/pluginslist`     | GET    | Sorted array of enabled plugin names: `["core","cpu","diskio","fs","ip","load","mem","memswap","network","now","percpu","quicklook","system","uptime","version"]` by default (`irq` is disabled by default)  | `200` |
 | `/api/5/alert`           | GET    | Array of alert events, most-recent last (§8.3) | `200` always, `[]` when empty; never `503` — read-only, does not wake or wait on a collector |
 | `/status`                | GET    | Empty body                              | `200`; never wakes plugins, never requires auth |
 | `/healthz`               | GET    | Empty body                              | `200`; never wakes plugins, never requires auth |
@@ -45,6 +45,8 @@ check, no wake-up.
 | Known plugin, no data yet | `200` with `null` body | **Waits** for the first collection cycle; `503` if it does not arrive within the guard timeout. A `200` always carries real data. |
 | Auth | Basic + Bearer token (`/token`) | Basic only (v1). |
 | `_levels` (alert thresholds) | Per-field threshold metadata | Populated per §8 Alerting. `{}` when no threshold is configured for that plugin (the default, config-only — no built-in thresholds unless `[alerts] use_builtin_defaults = true`). |
+| `version` plugin | Glances version string | **glances-rs's own version** (§5.11). |
+| `ip` public address | Optional external lookup (`public_api`) → `public_address`, `public_info_human` | **Not implemented** (maintainer decision 2026-12-13): no outbound call, no HTTP/TLS client in the binary. Only the private address is served (§5.16). |
 | Platform-specific fields | Present per platform/psutil | **Full field parity on Linux** (the primary target); macOS/Windows degrade to the portable subset `sysinfo` exposes. Clients treat absent fields as "not available", exactly as with Glances' platform-specific fields. |
 
 > **Field parity (Linux).** `glances-rs` reads `/proc/stat`, `/proc/meminfo`,
@@ -74,7 +76,8 @@ top-level keys to the plugin's stats:
 
 The wrapping depends on the plugin's stat type:
 
-- **Object plugins** (`mem`, `cpu`, `load`, `system`, `uptime`, `memswap`) —
+- **Object plugins** (`mem`, `cpu`, `load`, `system`, `uptime`, `memswap`,
+  `core`, `version`, `now`, `quicklook`, `ip`) —
   the stat fields sit at the **top level**, next to `time_since_update` and
   `_levels`. `_levels` is keyed by field name:
   ```json
@@ -84,7 +87,7 @@ The wrapping depends on the plugin's stat type:
   { "percent": 92.1, "time_since_update": 2.004,
     "_levels": { "percent": { "level": "critical", "prominent": true } } }
   ```
-- **Collection plugins** (`network`, `fs`, `diskio`) — the per-item array is
+- **Collection plugins** (`network`, `fs`, `diskio`, `percpu`, `irq`) — the per-item array is
   placed under a **`data`** key; `_levels` is keyed by the stringified
   primary-key value, then field name (§8.2):
   ```json
@@ -403,6 +406,154 @@ One element per disk; primary key `disk_name`:
   `[plugins.diskio].alias` is added **only when configured**.
 - **Linux only** (`/proc/diskstats`). `sysinfo` exposes no per-disk I/O, so
   **macOS/Windows return an empty `data` array**.
+
+### 5.10 `core` — object, instantaneous
+
+```json
+{ "phys": 4, "log": 8, "time_since_update": 60.001, "_levels": {} }
+```
+
+- `phys` — physical cores (`null` when the OS does not report it), `log` —
+  logical cores. Read once at startup (fixed for the process lifetime).
+- Default refresh **60 s** (Glances `DEFAULT_REFRESH_TIME`), overridable by
+  `[plugins.core].refresh`. REST-only in Glances (no TUI block).
+
+### 5.11 `version` — object, instantaneous
+
+```json
+{ "version": "0.4.2", "time_since_update": 2.004, "_levels": {} }
+```
+
+- **Divergence:** Glances reports its own version; glances-rs reports **its
+  own** crate version. The API level is carried by the `/api/5` prefix.
+
+### 5.12 `now` — object, instantaneous
+
+```json
+{
+  "iso":    "2026-12-13T12:23:01+01:00",
+  "custom": "2026-12-13 12:23:01 CET",
+  "time_since_update": 2.004,
+  "_levels": {}
+}
+```
+
+- `iso` — local time, ISO 8601, second precision, with UTC offset (Python
+  `datetime.now().astimezone().replace(microsecond=0).isoformat()`).
+- `custom` — C `strftime` of the local time: `[plugins.now].strftime_format`
+  when set (Glances `[global] strftime_format`), else
+  `"%Y-%m-%d %H:%M:%S %Z"`, or `… %z` when the zone name is longer than 6
+  characters (Windows' long zone names). Formatting uses the platform C
+  library, as Python does. `strftime_format` accepts only the C99/POSIX
+  conversions (`%a %A %b %B %c %C %d %D %e %F %g %G %h %H %I %j %m %M %n %p
+  %r %R %S %t %T %u %U %V %w %W %x %X %y %Y %z %Z %%`); anything else is a
+  startup error.
+
+### 5.13 `percpu` — collection plugin (items under `data`), rate
+
+One element per logical core; primary key `cpu_number` (zero-based index):
+
+```json
+{
+  "data": [
+    { "cpu_number": 0, "total": 12.5, "user": 8.0, "system": 3.0, "idle": 87.5,
+      "nice": 0.0, "iowait": 1.0, "irq": 0.0, "softirq": 0.5, "steal": 0.0,
+      "guest": 0.0, "guest_nice": 0.0 }
+  ],
+  "time_since_update": 2.004,
+  "_levels": {},
+  "_key": "cpu_number",
+  "max_cpu_display": 4,
+  "stat_fields": ["user", "system", "iowait", "idle", "irq", "nice", "steal", "guest"],
+  "thresholds": {}
+}
+```
+
+- Percentages (1 decimal) from two `/proc/stat` `cpuN` samples, same psutil
+  semantics as `cpu` (§5.3); `total` = 100 − `idle`. Rate warm-up as for
+  `cpu`. A CPU hot-plug that changes the core count yields one empty cycle.
+- Envelope metadata, as in Glances v5: `max_cpu_display`
+  (`[plugins.percpu].max_cpu_display`, default 4), `stat_fields` (the OS
+  column set: Linux above; macOS `user,system,idle,nice`; Windows
+  `user,system,dpc,interrupt`) and `thresholds` (effective per-column limits,
+  `{}` unless configured or `use_builtin_defaults` is on).
+- **Colour-only alerting:** every displayed column is watched (never
+  prominent; `user`/`system` carry the 50/70/90 built-in defaults), so
+  `_levels` is filled when thresholds apply, but percpu **never writes to
+  `/api/5/alert`** (Glances `EMITS_ALERTS = False`).
+- **macOS/Windows:** `sysinfo` only exposes a per-core usage; items degrade
+  to `cpu_number`, `total`, `idle`.
+
+### 5.14 `irq` — collection plugin (items under `data`), rate, Linux-only
+
+```json
+{
+  "data": [
+    { "irq_line": "0_timer", "irq_rate": 0.0 },
+    { "irq_line": "LOC", "irq_rate": 1520.5 }
+  ],
+  "time_since_update": 2.004,
+  "_levels": {},
+  "_key": "irq_line"
+}
+```
+
+- **Disabled by default** (Glances `[irq] disable=True`): enable with
+  `[plugins.irq] enabled = true`; otherwise `404` and absent from
+  `pluginslist`/`all`.
+- Every `/proc/interrupts` line, sorted by `irq_line` (Glances v5 publishes
+  the full series; the top-5 cut is a TUI concern). A numeric line gets the
+  device alias appended (`1_i8042`). `irq_rate` is a per-second rate of the
+  per-CPU counters' sum (§4), with warm-up. `show`/`hide` regexes on
+  `irq_line` apply. Off Linux, `data` is always `[]`.
+
+### 5.15 `quicklook` — object, rate
+
+```json
+{
+  "cpu": 12.3, "mem": 41.2, "swap": 0.0, "load": 6.5,
+  "percpu": [ { "cpu_number": 0, "total": 10.0, "level": "ok" } ],
+  "percpu_other": null,
+  "max_cpu_display": 4,
+  "cpu_log_core": 8, "cpu_phys_core": 4,
+  "cpu_name": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+  "cpu_hz_current": 2300000000, "cpu_hz": 3500000000,
+  "stats_list": ["cpu", "mem", "load"], "bar_char": "|",
+  "time_since_update": 2.004, "_levels": {}
+}
+```
+
+- `cpu` — aggregate busy %, `mem` — (total − available) / total,
+  `swap` — swap used %, `load` — 15-min load / logical cores × 100.
+- `percpu` — per-core `total` with its own `level`, computed from the
+  quicklook `cpu` thresholds; `percpu_other` — `{total, level}` mean of the
+  cores beyond the busiest `max_cpu_display` (from
+  `[plugins.percpu].max_cpu_display`), `null` when all fit.
+- `cpu_hz`/`cpu_hz_current` — max/current frequency in Hz (Linux cpufreq,
+  `/proc/cpuinfo` fallback for current); omitted when unknown (`cpu_hz` is
+  Linux-only).
+- `stats_list` (`[plugins.quicklook].list`, any of `cpu, mem, swap, load,
+  gpu_mem, gpu_proc`) and `bar_char` (`[plugins.quicklook].bar_char`) are
+  display settings for the client. No GPU plugin: `gpu_*` never appear.
+- `cpu`/`mem`/`swap`/`load` are watched (built-in 50/70/90) for colouring
+  only: quicklook **never writes to `/api/5/alert`** (the same signals are
+  alerted on by `cpu`/`mem`/`memswap`/`load`).
+
+### 5.16 `ip` — object, instantaneous
+
+```json
+{ "address": "192.168.1.20", "mask": "255.255.255.0", "mask_cidr": 24,
+  "time_since_update": 60.001, "_levels": {} }
+```
+
+- `address` — the IPv4 source address the kernel selects for default-route
+  traffic (a UDP `connect()` to `192.0.2.1`; no packet is sent), or the first
+  non-loopback IPv4 address when there is no default route; `mask` /
+  `mask_cidr` from the owning interface. `null` / `0` when unknown.
+- `gateway` is declared in `/info` but never populated (Glances parity).
+- **No public address** (§2): `public_address`/`public_info_human` are
+  never emitted and the Glances `public_*` options are not accepted.
+- Default refresh **60 s**, overridable by `[plugins.ip].refresh`.
 
 ---
 

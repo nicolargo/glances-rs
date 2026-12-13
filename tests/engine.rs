@@ -127,9 +127,22 @@ async fn all_returns_every_registered_plugin() {
     let obj = value
         .as_object()
         .expect("/all is an object keyed by plugin");
-    for name in ["cpu", "load", "mem", "network"] {
+    for name in [
+        "core",
+        "cpu",
+        "ip",
+        "load",
+        "mem",
+        "network",
+        "now",
+        "percpu",
+        "quicklook",
+        "version",
+    ] {
         assert!(obj.contains_key(name), "/all missing {name}: {value}");
     }
+    // irq is disabled by default, as in Glances.
+    assert!(!obj.contains_key("irq"), "/all must not carry irq: {value}");
     assert!(obj["cpu"].is_object());
     assert!(obj["network"]["data"].is_array());
 }
@@ -296,7 +309,20 @@ async fn disabled_plugin_is_404_and_absent_from_pluginslist() {
     assert_eq!(
         value,
         serde_json::json!([
-            "cpu", "diskio", "fs", "load", "memswap", "network", "system", "uptime"
+            "core",
+            "cpu",
+            "diskio",
+            "fs",
+            "ip",
+            "load",
+            "memswap",
+            "network",
+            "now",
+            "percpu",
+            "quicklook",
+            "system",
+            "uptime",
+            "version"
         ])
     );
 }
@@ -309,9 +335,73 @@ async fn pluginslist_lists_enabled_plugins() {
     assert_eq!(
         value,
         serde_json::json!([
-            "cpu", "diskio", "fs", "load", "mem", "memswap", "network", "system", "uptime"
+            "core",
+            "cpu",
+            "diskio",
+            "fs",
+            "ip",
+            "load",
+            "mem",
+            "memswap",
+            "network",
+            "now",
+            "percpu",
+            "quicklook",
+            "system",
+            "uptime",
+            "version"
         ])
     );
     // pluginslist is names-only: it must not wake anything.
     assert_eq!(app.active_collectors().await, 0);
+}
+
+#[tokio::test]
+async fn irq_is_disabled_by_default_and_can_be_enabled() {
+    let (router, _) = make_app("");
+    let (status, _) = get(&router, "/api/5/irq").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (router, _) = make_app("[plugins.irq]\nenabled = true");
+    let (status, value) = get(&router, "/api/5/irq").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(value["data"].is_array());
+    assert_eq!(value["_key"], "irq_line");
+}
+
+#[tokio::test]
+async fn new_scalar_plugins_serve_their_fields() {
+    let (router, _) = make_app("");
+    for (plugin, fields) in [
+        ("core", &["phys", "log"][..]),
+        ("now", &["iso", "custom"][..]),
+        ("version", &["version"][..]),
+        ("ip", &["address", "mask", "mask_cidr"][..]),
+        (
+            "quicklook",
+            &["cpu", "mem", "load", "percpu", "cpu_name"][..],
+        ),
+    ] {
+        let (status, value) = get(&router, &format!("/api/5/{plugin}")).await;
+        assert_eq!(status, StatusCode::OK, "{plugin}");
+        for field in fields {
+            assert!(
+                value.get(*field).is_some(),
+                "{plugin}.{field} missing: {value}"
+            );
+        }
+        assert!(value.get("time_since_update").is_some(), "{plugin}");
+    }
+}
+
+#[tokio::test]
+async fn percpu_is_a_collection_with_render_metadata() {
+    let (router, _) = make_app("");
+    let (status, value) = get(&router, "/api/5/percpu").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!value["data"].as_array().unwrap().is_empty());
+    assert_eq!(value["_key"], "cpu_number");
+    assert_eq!(value["max_cpu_display"], 4);
+    assert!(value["stat_fields"].is_array());
+    assert!(value["thresholds"].is_object());
 }

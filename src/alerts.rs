@@ -65,6 +65,17 @@ pub(crate) fn compute_level(value: f64, t: &Effective, dir: Direction) -> Level 
     }
 }
 
+/// `compute_level` over a config-level `Thresholds` block, for plugins that
+/// decorate values outside `_levels` (quicklook's per-core bars).
+pub(crate) fn level_of(value: f64, t: &Thresholds, dir: Direction) -> Level {
+    let eff = Effective {
+        careful: t.careful,
+        warning: t.warning,
+        critical: t.critical,
+    };
+    compute_level(value, &eff, dir)
+}
+
 /// Per-`(plugin, key, field)` hysteresis state (spec §4.1). Mirrors Glances
 /// `_AlertState`.
 #[derive(Default)]
@@ -353,6 +364,11 @@ impl Alerts {
             }
         }
 
+        // Colour-only plugins (`percpu`, `quicklook`): `_levels` above is all
+        // they get — no hysteresis state, no journal (Glances `EMITS_ALERTS`).
+        if !id.emits_alerts() {
+            return;
+        }
         // Reconcile each observation; append committed transitions as events.
         for (key, af, level, raw) in observations {
             let sk: StateKey = (id, key.clone(), af.field.to_string());
@@ -583,6 +599,22 @@ mod tests {
         // next cycle /usb is gone -> its hysteresis state must be pruned (§6).
         let mut p2 = json!({ "data": [], "_levels": {} });
         alerts.observe(&config, PluginId::Fs, &mut p2);
+        assert_eq!(alerts.state_len(), 0);
+    }
+
+    #[test]
+    fn colour_only_plugins_get_levels_but_no_events() {
+        let config = cfg("[alerts]\nmin_duration_seconds = 0.0\n\
+                          [plugins.percpu.thresholds.user]\ncritical = 90.0\n\
+                          [plugins.quicklook.thresholds.cpu]\ncritical = 90.0\n");
+        let alerts = Alerts::for_tests("h");
+        let mut percpu = json!({ "data": [{ "cpu_number": 0, "user": 95.0 }], "_levels": {} });
+        alerts.observe(&config, PluginId::Percpu, &mut percpu);
+        assert_eq!(percpu["_levels"]["0"]["user"]["level"], "critical");
+        let mut ql = json!({ "cpu": 99.0, "_levels": {} });
+        alerts.observe(&config, PluginId::Quicklook, &mut ql);
+        assert_eq!(ql["_levels"]["cpu"]["level"], "critical");
+        assert!(alerts.history().is_empty());
         assert_eq!(alerts.state_len(), 0);
     }
 

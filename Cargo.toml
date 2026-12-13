@@ -22,10 +22,11 @@ tower-http = { version = "0.6.11", features = ["cors"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
-# Linux-only: sysconf(_SC_PAGESIZE) for the memswap sin/sout page→byte
-# conversion (page size is not 4 KiB on every arch, e.g. aarch64). libc is
-# already in the tree (sysinfo depends on it), so this adds no binary weight.
-[target.'cfg(target_os = "linux")'.dependencies]
+# sysconf(_SC_PAGESIZE) for the Linux memswap sin/sout page→byte conversion
+# (page size is not 4 KiB on every arch, e.g. aarch64), and the C library's
+# localtime/strftime for the `now` plugin on every target (exact parity with
+# Python's time.strftime, no date/time crate). libc is already in the tree on
+# Unix (sysinfo depends on it).
 libc = "0.2.186"
 
 # Footprint-first release profile (ARCHITECTURE.md §9). `panic = "abort"` is a

@@ -36,10 +36,24 @@ idle_cycles = 5
 # How long a waking request waits for the first cycle before answering 503.
 guard_timeout = 5.0
 
-# Per-plugin sections (cpu, diskio, fs, load, mem, memswap, network, system,
-# uptime) — all optional.
+# Per-plugin sections (core, cpu, diskio, fs, ip, irq, load, mem, memswap,
+# network, now, percpu, quicklook, system, uptime, version) — all optional.
 # [plugins.cpu]
 # refresh = 1.0
+#
+# core and ip default to a 60 s refresh; irq is DISABLED by default:
+# [plugins.irq]
+# enabled = true
+# hide = ["^LOC$"]          # show/hide regexes on irq_line
+#
+# Plugin-specific options (each only valid in its own section):
+# [plugins.now]
+# strftime_format = "%Y-%m-%d %H:%M:%S %Z"   # C99 strftime conversions only
+# [plugins.percpu]
+# max_cpu_display = 4       # also used by quicklook's per-core bars
+# [plugins.quicklook]
+# list = ["cpu", "mem", "load"]   # among cpu, mem, swap, load, gpu_mem, gpu_proc
+# bar_char = "|"
 #
 # The collection plugins (network, fs, diskio) take show/hide regex lists on
 # their primary key (interface name / mount point / disk name) and an alias
