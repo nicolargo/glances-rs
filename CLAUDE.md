@@ -94,8 +94,9 @@ Module map:
 ### Security model (§7)
 
 Closed by default: binds `127.0.0.1`; binding a non-loopback address **without a
-password is a hard startup refusal**, not a warning. Auth is HTTP Basic only,
-compared with `constant_time_eq`. CORS is an explicit allow-list (never `*`),
+password is a hard startup refusal**, not a warning. Auth is HTTP Basic, or a
+Bearer token from `POST /api/5/token` (opaque, in-memory, `src/tokens.rs`),
+both compared with `constant_time_eq`. CORS is an explicit allow-list (never `*`),
 `Host` is validated against `trusted_hosts`. TLS is out of scope — delegated to a
 reverse proxy. Routes serialize an explicit *public* view, never a raw internal
 struct.

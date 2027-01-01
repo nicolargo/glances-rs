@@ -28,6 +28,7 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 # Python's time.strftime, no date/time crate). libc is already in the tree on
 # Unix (sysinfo depends on it).
 libc = "0.2.186"
+getrandom = "0.4.4"
 
 # Footprint-first release profile (ARCHITECTURE.md §9). `panic = "abort"` is a
 # deliberate choice revisited in Phase 7 of DEVELOPMENT_PLAN.md.

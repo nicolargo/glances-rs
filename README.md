@@ -44,6 +44,10 @@ lazy design that keeps the footprint near zero at rest. `GET /status` and
 `GET /healthz` are liveness probes: always `200`, no auth, and they never
 wake a collector.
 
+A Glances v5 client can read a glances-rs server like a Glances one:
+`glances -c <host>`. When a password is set, the client trades it for a
+Bearer token through `POST /api/5/token`, as it does with Glances.
+
 Logging is controlled with `RUST_LOG` (e.g. `RUST_LOG=debug glances-rs`).
 
 ## Configuration

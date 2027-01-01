@@ -27,6 +27,24 @@ async fn healthz_responds_200() {
 }
 
 #[tokio::test]
+async fn status_body_is_the_glances_v5_probe_payload() {
+    // The Glances v5 client checks `version == "5"` before anything else.
+    let router = build_router(AppState::new(Config::default()));
+    let response = router
+        .oneshot(Request::get("/status").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["status"], "ok");
+    assert_eq!(body["version"], "5");
+    assert_eq!(body["glances_version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(body["history"], false);
+}
+
+#[tokio::test]
 async fn unknown_route_is_404() {
     assert_eq!(get("/nope").await, StatusCode::NOT_FOUND);
 }

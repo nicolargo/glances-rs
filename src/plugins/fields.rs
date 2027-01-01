@@ -143,7 +143,7 @@ const MEM_FIELDS: &[FieldInfo] = &[
 ];
 
 const CPU_FIELDS: &[FieldInfo] = &[
-    FieldInfo::new("total", "Sum of all CPU percentages (except idle).", Unit::Percent).watched_high(true).defaults(50.0, 70.0, 90.0),
+    FieldInfo::new("total", "Sum of all CPU percentages (except idle and iowait).", Unit::Percent).watched_high(true).defaults(50.0, 70.0, 90.0),
     FieldInfo::new("system", "Percent time spent in kernel space. System CPU time is the time spent running code in the operating system kernel.", Unit::Percent).watched_high(false).defaults(50.0, 70.0, 90.0),
     FieldInfo::new("user", "Percent time spent in user space. User CPU time is the time spent on the processor running the program's code (or code in libraries).", Unit::Percent).watched_high(false).defaults(50.0, 70.0, 90.0),
     FieldInfo::new("iowait", "(Linux) Percent time spent by the CPU waiting for I/O operations to complete.", Unit::Percent).watched_high(false).defaults(50.0, 70.0, 90.0),
@@ -453,7 +453,7 @@ const IRQ_FIELDS: &[FieldInfo] = &[
 /// (`PluginId::emits_alerts`); only `user`/`system` carry built-in defaults.
 const PERCPU_FIELDS: &[FieldInfo] = &[
     FieldInfo::new("cpu_number", "CPU core number (zero-based logical core index).", Unit::Number).pk(),
-    FieldInfo::new("total", "Sum of CPU percentages (except idle) for this core.", Unit::Percent).watched_high(false),
+    FieldInfo::new("total", "Sum of CPU percentages (except idle and iowait) for this core.", Unit::Percent).watched_high(false),
     FieldInfo::new("system", "Percent time spent in kernel space on this core. System CPU time is the time spent running code in the operating system kernel.", Unit::Percent).watched_high(false).defaults(50.0, 70.0, 90.0),
     FieldInfo::new("user", "Percent time spent in user space on this core. User CPU time is the time spent on the processor running the program's code.", Unit::Percent).watched_high(false).defaults(50.0, 70.0, 90.0),
     FieldInfo::new("idle", "Percent time this core was idle.", Unit::Percent).watched_high(false),

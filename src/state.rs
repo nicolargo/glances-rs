@@ -11,6 +11,7 @@
 use crate::alerts::Alerts;
 use crate::config::Config;
 use crate::plugins::PluginId;
+use crate::tokens::Tokens;
 use bytes::Bytes;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -33,6 +34,8 @@ pub struct AppState {
     last_request: HashMap<PluginId, AtomicI64>,
     pub(crate) collectors: Mutex<HashMap<PluginId, Collector>>,
     pub alerts: Alerts,
+    /// Bearer tokens minted by `POST /api/5/token` (§7.2).
+    pub tokens: Tokens,
 }
 
 impl AppState {
@@ -41,6 +44,9 @@ impl AppState {
             .iter()
             .map(|id| (*id, AtomicI64::new(0)))
             .collect();
+        let tokens = Tokens::new(Duration::from_secs(
+            config.server.token_expire_minutes.saturating_mul(60),
+        ));
         Arc::new(Self {
             config,
             started: Instant::now(),
@@ -48,6 +54,7 @@ impl AppState {
             last_request,
             collectors: Mutex::new(HashMap::new()),
             alerts: Alerts::new(),
+            tokens,
         })
     }
 

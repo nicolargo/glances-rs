@@ -49,7 +49,13 @@ pub struct ServerConfig {
     /// stores only the variable *name*, never the secret. Resolved at load
     /// time into `password`; a missing or empty variable is a startup error.
     pub password_env: Option<String>,
+    /// Lifetime of the Bearer tokens minted by `POST /api/5/token`, in
+    /// minutes (Glances `jwt_expire_minutes`, same default).
+    pub token_expire_minutes: u64,
 }
+
+/// Default Bearer token lifetime, matching Glances' `jwt_expire_minutes`.
+pub const DEFAULT_TOKEN_EXPIRE_MINUTES: u64 = 60;
 
 impl Default for ServerConfig {
     fn default() -> Self {
@@ -59,6 +65,7 @@ impl Default for ServerConfig {
             port: DEFAULT_PORT,
             password: None,
             password_env: None,
+            token_expire_minutes: DEFAULT_TOKEN_EXPIRE_MINUTES,
         }
     }
 }
@@ -254,6 +261,11 @@ impl Config {
                 "collect.guard_timeout must be a positive number of seconds, got {}",
                 self.collect.guard_timeout
             )));
+        }
+        if self.server.token_expire_minutes == 0 {
+            return Err(ConfigError::Invalid(
+                "server.token_expire_minutes must be at least 1".into(),
+            ));
         }
         if self.collect.idle_cycles == 0 {
             return Err(ConfigError::Invalid(
@@ -673,6 +685,16 @@ mod tests {
         ));
         assert!(matches!(
             Config::from_toml("[plugins.cpu]\nrefresh = -1.0"),
+            Err(ConfigError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn token_expire_minutes_defaults_to_60_and_rejects_zero() {
+        let config = Config::from_toml("").unwrap();
+        assert_eq!(config.server.token_expire_minutes, 60);
+        assert!(matches!(
+            Config::from_toml("[server]\ntoken_expire_minutes = 0"),
             Err(ConfigError::Invalid(_))
         ));
     }

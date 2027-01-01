@@ -18,19 +18,28 @@
 | `/api/5/{plugin}/limits` | GET    | The thresholds in force for the plugin's watched fields, keyed by field (§8.4) | `200` always, `404` unknown/disabled plugin; never `503` — read-only, does not wake or wait on a collector |
 | `/api/5/all/limits`      | GET    | Object: `{ "<plugin>": <limits>, … }` for every registered plugin that has at least one limit in force (§8.4) | `200` always (`{}` when none); never `503` |
 | `/api/5/all`             | GET    | Object: `{ "<plugin>": <envelope>, … }` | `200` (possibly partial — see §3) |
+| `/api/5/token`           | POST   | `{ "access_token": "<opaque>", "token_type": "bearer", "expires_in": <seconds> }` — trade the password for a Bearer token (§1.1) | `200`, `401` missing/wrong Basic credentials (or a Bearer token instead of them), `404` no password configured; never wakes a collector |
 | `/api/5/pluginslist`     | GET    | Sorted array of enabled plugin names: `["core","cpu","diskio","fs","ip","load","mem","memswap","network","now","percpu","quicklook","system","uptime","version"]` by default (`irq` is disabled by default)  | `200` |
 | `/api/5/alert`           | GET    | Array of alert events, most-recent last (§8.3) | `200` always, `[]` when empty; never `503` — read-only, does not wake or wait on a collector |
-| `/status`                | GET    | Empty body                              | `200`; never wakes plugins, never requires auth |
-| `/healthz`               | GET    | Empty body                              | `200`; never wakes plugins, never requires auth |
+| `/status`                | GET    | `{ "status": "ok", "version": "5", "glances_version": "<glances-rs version>", "history": false }` | `200`; never wakes plugins, never requires auth |
+| `/healthz`               | GET    | Same body as `/status`                  | `200`; never wakes plugins, never requires auth |
 
-Glances v5 routes **not** implemented in v1 (deliberate, ARCHITECTURE.md §6.1):
-`/api/5/token` (Basic auth only), `/api/5/config`.
+The probe body is the Glances v5 one: the Glances client (`glances -c`)
+starts with `GET /status` and refuses a server whose `version` is not `"5"`.
+`glances_version` carries glances-rs's own version (as the `version` plugin
+does) and `history` is `false` (no history store).
+
+Glances v5 routes **not** implemented yet (ARCHITECTURE.md §6.1):
+`/api/5/config`, `/api/5/args`, `/api/5/{plugin}/history`, and the
+fine-grained `/api/5/{plugin}/{field}…` / `/top/{n}` routes.
 
 **Security (ARCHITECTURE.md §7).** The `/api/5/*` routes sit behind, in order,
-a CORS layer, a trusted-`Host` check and HTTP Basic auth. Added status codes:
+a CORS layer, a trusted-`Host` check and authentication — `Authorization:
+Bearer <token>` (checked first) or HTTP Basic. Added status codes:
 
 - `401` — password configured but credentials missing or wrong; the response
-  carries `WWW-Authenticate: Basic realm="glances-rs"`. When no password is
+  carries `WWW-Authenticate: Basic realm="glances-rs"`, or
+  `WWW-Authenticate: Bearer` when an unknown or expired Bearer token was sent. When no password is
   configured the layer allows the request, which is safe only because the
   §7.1 startup check guarantees a loopback bind in that case.
 - `400` — the `Host` header is present but not in `[security].trusted_hosts`
@@ -39,12 +48,32 @@ a CORS layer, a trusted-`Host` check and HTTP Basic auth. Added status codes:
 The probes (`/status`, `/healthz`) are outside this stack — no auth, no host
 check, no wake-up.
 
+### 1.1 `POST /api/5/token` — Bearer tokens
+
+The first call of a Glances v5 client against a password-protected server:
+it sends the password as Basic credentials, gets a token, then sends
+`Authorization: Bearer <token>` on every request.
+
+- **No password configured** → `404 {"detail": "token auth not configured"}`.
+  The Glances client reads this `404` as "no auth, go on without a token".
+- **Basic credentials right** → `200` with `access_token`, `token_type:
+  "bearer"` and `expires_in` (seconds, `[server].token_expire_minutes × 60`,
+  default 60 minutes like Glances' `jwt_expire_minutes`).
+- **Basic credentials missing or wrong, or a Bearer token sent instead** →
+  `401`. A token cannot mint its successor: on expiry the client asks again
+  with the password.
+- The token is **opaque** (64 hex characters from the OS random source), not
+  a JWT: the Glances client never decodes it. Tokens live in memory only, at
+  most 64 at a time (expired ones are dropped, then the oldest is evicted),
+  and are all invalid after a restart — as with Glances' default random
+  per-process signing key.
+
 ## 2. Divergences from Glances v5 (documented contract differences)
 
 | Behaviour | Glances v5 | glances-rs |
 |---|---|---|
 | Known plugin, no data yet | `200` with `null` body | **Waits** for the first collection cycle; `503` if it does not arrive within the guard timeout. A `200` always carries real data. |
-| Auth | Basic + Bearer token (`/token`) | Basic only (v1). |
+| Auth | Basic + Bearer JWT (`/token`), PBKDF2-hashed password | Basic + Bearer **opaque** token (`/token`, §1.1); password from config or environment variable, compared in constant time. |
 | `_levels` (alert thresholds) | Per-field threshold metadata | Populated per §8 Alerting. `{}` when no threshold is configured for that plugin (the default, config-only — no built-in thresholds unless `[alerts] use_builtin_defaults = true`). |
 | `version` plugin | Glances version string | **glances-rs's own version** (§5.11). |
 | `ip` public address | Optional external lookup (`public_api`) → `public_address`, `public_info_human` | **Not implemented** (maintainer decision 2026-12-13): no outbound call, no HTTP/TLS client in the binary. Only the private address is served (§5.16). |
@@ -178,8 +207,10 @@ v4 shape); the per-item objects of a collection plugin carry no
 }
 ```
 
-- `total` — busy share, `100 - idle` (iowait counts as busy, matching
-  Glances). The percentages are derived by diffing two `/proc/stat`
+- `total` — busy share, `100 - idle - iowait`: time waiting for I/O is
+  idle time for the CPU, as in `top`, `htop` and Glances `develop`
+  (`cpu_sampler.busy_percent`). The same rule applies to `percpu.total` and
+  to `quicklook.cpu`/`quicklook.percpu[].total`. The percentages are derived by diffing two `/proc/stat`
   samples; `guest`/`guest_nice` are subtracted from `user`/`nice` to avoid
   the kernel's double counting.
 - `ctx_switches`/`interrupts`/`soft_interrupts` are **rates** (per second)
