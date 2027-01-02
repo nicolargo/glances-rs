@@ -882,4 +882,52 @@ mod tests {
         Config::from_toml("[plugins.mem.thresholds.percent]\nwarning = 80.0\ncritical = 90.0\n")
             .unwrap();
     }
+
+    /// The example file shipped to users.
+    const EXAMPLE: &str = include_str!("../conf/glances-rs.conf");
+
+    /// The example with every `#key = value` / `#[section]` line active
+    /// (`# text` lines stay comments), i.e. what a user gets by uncommenting
+    /// everything. Skips `from_toml`, as it also sets both password keys.
+    fn uncommented_example() -> Config {
+        let text: Vec<&str> = EXAMPLE
+            .lines()
+            .map(|line| match line.strip_prefix('#') {
+                Some(rest) if !rest.is_empty() && !rest.starts_with([' ', '=']) => rest,
+                _ => line,
+            })
+            .collect();
+        let config: Config = toml::from_str(&text.join("\n")).unwrap();
+        config.validate().unwrap();
+        config
+    }
+
+    #[test]
+    fn example_file_as_shipped_changes_nothing() {
+        let mut config = Config::from_toml(EXAMPLE).unwrap();
+        for name in known_plugins() {
+            // Every plugin has its section, and that section is empty.
+            assert_eq!(config.plugins.remove(name), Some(PluginConfig::default()));
+        }
+        assert_eq!(config, Config::default());
+    }
+
+    #[test]
+    fn example_file_settings_show_the_real_defaults() {
+        let default = Config::default();
+        let mut config = uncommented_example();
+        // Documented exceptions: sample passwords and the on/off switches.
+        assert!(config.server.password.take().is_some());
+        assert!(config.server.password_env.take().is_some());
+        assert!(config.alerts.use_builtin_defaults);
+        config.alerts.use_builtin_defaults = false;
+        assert_eq!(config.server, default.server);
+        assert_eq!(config.security, default.security);
+        assert_eq!(config.collect, default.collect);
+        assert_eq!(config.alerts, default.alerts);
+        for name in known_plugins() {
+            assert_ne!(config.plugin_enabled(name), default.plugin_enabled(name));
+            assert_eq!(config.refresh_for(name), default.refresh_for(name));
+        }
+    }
 }
