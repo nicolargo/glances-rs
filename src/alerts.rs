@@ -437,7 +437,7 @@ impl Alerts {
             }
         }
 
-        // Colour-only plugins (`percpu`, `quicklook`): `_levels` above is all
+        // Colour-only plugins (`percpu`, `processlist`, `quicklook`): `_levels` above is all
         // they get — no hysteresis state, no journal (Glances `EMITS_ALERTS`).
         if !id.emits_alerts() {
             return;

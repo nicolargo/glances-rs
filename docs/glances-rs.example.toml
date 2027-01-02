@@ -41,7 +41,8 @@ idle_cycles = 5
 guard_timeout = 5.0
 
 # Per-plugin sections (core, cpu, diskio, fs, ip, irq, load, mem, memswap,
-# network, now, percpu, quicklook, system, uptime, version) — all optional.
+# network, now, percpu, processcount, processlist, quicklook, system, uptime,
+# version) — all optional.
 # [plugins.cpu]
 # refresh = 1.0
 #
@@ -49,6 +50,12 @@ guard_timeout = 5.0
 # [plugins.irq]
 # enabled = true
 # hide = ["^LOC$"]          # show/hide regexes on irq_line
+#
+# processlist is DISABLED by default too: its cost grows with the number of
+# processes, and command lines can carry secrets.
+# [plugins.processlist]
+# enabled = true
+# refresh = 5.0             # a slower refresh cuts its CPU cost
 #
 # Plugin-specific options (each only valid in its own section):
 # [plugins.now]

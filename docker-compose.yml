@@ -23,10 +23,9 @@ services:
     #                       (which `system` and the alert journal report).
     #                       It also means the server binds the host's port
     #                       directly, so `ports:` must not be set.
-    # pid: host           — no effect on today's plugins (/proc/stat,
-    #                       /proc/meminfo, /proc/vmstat and /proc/diskstats
-    #                       are not namespaced), but correct for any future
-    #                       per-process plugin.
+    # pid: host           — `processcount` and `processlist` then see the host's
+    #                       processes instead of the container's own. The
+    #                       other plugins do not need it.
     network_mode: host
     pid: host
 

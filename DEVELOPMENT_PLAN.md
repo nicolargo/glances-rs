@@ -739,6 +739,30 @@ binary 1.86 → 1.96 MB.
       `quicklook.percpu[].total` all follow. macOS/Windows use `sysinfo`'s
       global usage (no iowait there) and are unchanged.
 
+## Process plugins (`processcount`, `processlist`)
+
+> Payloads follow Glances `develop` and were compared process by process
+> with a live Glances 5.0.2-dev server. Full schemas: `docs/api.md`
+> §5.17–§5.18.
+
+- [x] **`processcount`** — scalar; on Linux one `/proc/<pid>/stat` read per
+      process, nothing else. Independent of `processlist`.
+- [x] **`processlist`** — rate collection keyed by `pid`, **disabled by
+      default** (cost, and command lines can carry secrets). `stat`, `statm`
+      and `io` per cycle; owner, groups and command line cached for 60 s.
+      Both plugins yield to the runtime every 64 processes.
+- [x] macOS/Windows through `sysinfo`, with a reduced field set.
+
+**Footprint** (4-vCPU VM, 392 processes, one request every 2 s):
+
+| Request | RSS | CPU |
+|---|---|---|
+| `/all` before (`main`) | 3.8 MiB | 0.10 % |
+| `/all` with `processcount` (default) | 4.0 MiB | 0.25 % |
+| `/all` with `processlist` enabled | 8.9 MiB | 0.77 % |
+
+Release binary 1.99 → 2.04 MB.
+
 ## Out of scope (deferred beyond v0.3.0)
 
 Tracked for later iterations, deliberately **not** in v0.3.0:

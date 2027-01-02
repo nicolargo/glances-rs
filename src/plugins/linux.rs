@@ -309,7 +309,7 @@ pub fn read_swap() -> Option<SwapInfo> {
 }
 
 /// `sysconf(_SC_PAGESIZE)`, falling back to 4 KiB if it ever returns ≤ 0.
-fn page_size() -> u64 {
+pub(crate) fn page_size() -> u64 {
     // SAFETY: sysconf with a constant name has no preconditions and no
     // memory effects; it returns a `long`.
     let v = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };

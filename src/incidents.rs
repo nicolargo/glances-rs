@@ -177,8 +177,9 @@ fn derive(history: &[Value], ongoing: &Ongoing) -> Vec<Incident> {
 
 /// The `{is_initializing, incidents}` envelope. `is_initializing` tells
 /// warm-up from an all-clear: an empty `incidents` list while it is `true` is
-/// not a healthy system. `top`/`top_sort` are always empty/`null` — there is
-/// no process plugin — and kept for payload-shape parity.
+/// not a healthy system. `top`/`top_sort` are always empty/`null` — they would
+/// need `processlist` to run at alert time, which lazy collection and its
+/// disabled-by-default status rule out — and kept for payload-shape parity.
 pub fn incidents_payload(
     history: &[Value],
     ongoing: &Ongoing,
