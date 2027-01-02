@@ -184,7 +184,10 @@ async fn info_never_wakes_a_collector() {
 // Load-bearing invariant (all platforms): no emitted field is undocumented.
 #[tokio::test]
 async fn every_emitted_field_is_documented() {
-    let config = || Config::from_toml("[plugins.irq]\nenabled = true\n").unwrap();
+    let config = || {
+        Config::from_toml("[plugins.irq]\nenabled = true\n[plugins.processlist]\nenabled = true\n")
+            .unwrap()
+    };
     for plugin in [
         "core",
         "cpu",
@@ -198,6 +201,8 @@ async fn every_emitted_field_is_documented() {
         "network",
         "now",
         "percpu",
+        "processcount",
+        "processlist",
         "quicklook",
         "system",
         "uptime",

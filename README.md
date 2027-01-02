@@ -44,6 +44,14 @@ lazy design that keeps the footprint near zero at rest. `GET /status` and
 `GET /healthz` are liveness probes: always `200`, no auth, and they never
 wake a collector.
 
+`processlist` (one entry per process) is the one costly plugin, and command
+lines can carry secrets, so it is **off by default**. To enable it:
+
+```toml
+[plugins.processlist]
+enabled = true
+```
+
 A Glances v5 client can read a glances-rs server like a Glances one:
 `glances -c <host>`. When a password is set, the client trades it for a
 Bearer token through `POST /api/5/token`, as it does with Glances.
@@ -245,7 +253,7 @@ docker run -d --name glances-rs \
 | Flag | Why |
 |---|---|
 | `--network host` | `/sys/class/net` then lists the host's interfaces, and the container inherits the host's hostname (reported by `system` and by alert events). The server binds the host's port directly, so no `-p`. |
-| `--pid host` | No effect on today's plugins — `/proc/stat`, `/proc/meminfo`, `/proc/vmstat` and `/proc/diskstats` are not namespaced — but correct for any future per-process plugin. |
+| `--pid host` | `processcount` and `processlist` then see the host's processes; without it they only see the container's own. The other plugins do not need it (`/proc/stat`, `/proc/meminfo`, `/proc/vmstat` and `/proc/diskstats` are not namespaced). |
 | `-v /etc/os-release:ro` | `system` reports `linux_distro` from it. A scratch image has no such file; without the mount the field is simply absent (the plugin degrades, it does not fail). |
 | `--read-only`, `--cap-drop ALL`, `no-new-privileges` | Free: glances-rs writes nothing to disk, every file it reads is world-readable, and port 61208 is unprivileged. The container runs as uid 65534. |
 

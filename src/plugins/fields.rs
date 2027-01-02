@@ -38,6 +38,10 @@ pub enum Unit {
     Seconds,
     Hertz,
     NumberPerSec,
+    List,
+    Byte,
+    Second,
+    Boolean,
 }
 
 impl Unit {
@@ -54,6 +58,11 @@ impl Unit {
             Unit::Seconds => "seconds",
             Unit::Hertz => "hertz",
             Unit::NumberPerSec => "numberpersecond",
+            Unit::List => "list",
+            // Singular spellings of the `processlist` schema, as in Glances.
+            Unit::Byte => "byte",
+            Unit::Second => "second",
+            Unit::Boolean => "boolean",
         }
     }
 }
@@ -471,6 +480,59 @@ const PERCPU_FIELDS: &[FieldInfo] = &[
     FieldInfo::new("stat_fields", "OS-specific stat columns, in the order the TUI renders them (define_headers_from_os).", Unit::StringT).internal(),
 ];
 
+const PROCESSCOUNT_FIELDS: &[FieldInfo] = &[
+    FieldInfo::new("total", "Total number of processes.", Unit::Number),
+    FieldInfo::new("running", "Number of running processes.", Unit::Number),
+    FieldInfo::new("sleeping", "Number of sleeping processes.", Unit::Number),
+    FieldInfo::new(
+        "thread",
+        "Total number of threads across all processes.",
+        Unit::Number,
+    ),
+    FieldInfo::new(
+        "pid_max",
+        "Maximum PID value supported by the kernel (Linux) or None.",
+        Unit::Number,
+    ),
+    FieldInfo::new(
+        "sort_key",
+        "Key the processes, containers and VMs are sorted by.",
+        Unit::StringT,
+    )
+    .internal(),
+    FieldInfo::new(
+        "auto_sort",
+        "True when the sort key is chosen automatically (from the alerts).",
+        Unit::Bool,
+    )
+    .internal(),
+];
+
+/// processlist colours its rows but never alerts (`PluginId::emits_alerts`).
+/// Glances also watches `username`/`status`/`nice` against *categorical*
+/// lists, which glances-rs' numeric thresholds cannot express: they are not
+/// advertised as watched.
+const PROCESSLIST_FIELDS: &[FieldInfo] = &[
+    FieldInfo::new("pid", "Process identifier (PID).", Unit::Number).pk(),
+    FieldInfo::new("name", "Process name.", Unit::StringT),
+    FieldInfo::new("username", "Process owner (user name).", Unit::StringT),
+    FieldInfo::new("status", "Process status (single letter — S sleeping, R running, etc.).", Unit::StringT),
+    FieldInfo::new("nice", "Process nice value.", Unit::Number),
+    FieldInfo::new("num_threads", "Number of threads spawned by the process.", Unit::Number),
+    FieldInfo::new("cpu_percent", "Process CPU consumption (can exceed 100% on multi-threaded workloads spread across cores).", Unit::Percent).watched_high(false).defaults(50.0, 70.0, 90.0),
+    FieldInfo::new("memory_percent", "Process resident memory consumption as a percentage of total RAM.", Unit::Percent).watched_high(false).defaults(50.0, 70.0, 90.0),
+    FieldInfo::new("cmdline", "Command line of the process (list of argv tokens).", Unit::List),
+    FieldInfo::new("cpu_num", "CPU core number where the process is currently running.", Unit::Number),
+    FieldInfo::new("memory_info", "Process memory information (psutil pmem namedtuple).", Unit::Byte).internal(),
+    FieldInfo::new("cpu_times", "Process CPU times (psutil pcputimes namedtuple).", Unit::Second).internal(),
+    FieldInfo::new("io_counters", "Process I/O counters (list [read_bytes, write_bytes, ..., io_tag]).", Unit::Byte).internal(),
+    FieldInfo::new("gids", "Process group IDs (psutil pgids namedtuple).", Unit::Number).internal(),
+    FieldInfo::new("time_since_update", "Wall-clock interval since the previous engine refresh (seconds).", Unit::Second).internal(),
+    FieldInfo::new("key", "Name of the primary key field (always ``pid``).", Unit::StringT).internal(),
+    FieldInfo::new("cpucore", "Number of logical CPU cores (divisor of the Irix-mode CPU%).", Unit::Number).internal(),
+    FieldInfo::new("disable_virtual_memory", "Hide the VIRT column (`[processlist] disable_virtual_memory`).", Unit::Boolean).internal(),
+];
+
 /// quicklook colours its bars but never alerts (`PluginId::emits_alerts`):
 /// the same signals are alerted on by cpu/mem/memswap/load.
 const QUICKLOOK_FIELDS: &[FieldInfo] = &[
@@ -519,6 +581,8 @@ pub fn fields(id: PluginId) -> &'static [FieldInfo] {
         PluginId::Ip => IP_FIELDS,
         PluginId::Irq => IRQ_FIELDS,
         PluginId::Percpu => PERCPU_FIELDS,
+        PluginId::ProcessCount => PROCESSCOUNT_FIELDS,
+        PluginId::ProcessList => PROCESSLIST_FIELDS,
         PluginId::Quicklook => QUICKLOOK_FIELDS,
     }
 }
@@ -581,6 +645,8 @@ mod tests {
             (PluginId::Percpu, "guest", false, None),
             (PluginId::Percpu, "dpc", false, None),
             (PluginId::Percpu, "interrupt", false, None),
+            (PluginId::ProcessList, "cpu_percent", false, None),
+            (PluginId::ProcessList, "memory_percent", false, None),
             (PluginId::Quicklook, "cpu", false, None),
             (PluginId::Quicklook, "mem", false, None),
             (PluginId::Quicklook, "swap", false, None),

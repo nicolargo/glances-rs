@@ -662,6 +662,8 @@ mod tests {
     #[test]
     fn irq_is_disabled_unless_enabled() {
         assert!(!Config::default().plugin_enabled("irq"));
+        assert!(!Config::default().plugin_enabled("processlist"));
+        assert!(Config::default().plugin_enabled("processcount"));
         assert!(Config::default().plugin_enabled("percpu"));
         let config = Config::from_toml("[plugins.irq]\nenabled = true").unwrap();
         assert!(config.plugin_enabled("irq"));

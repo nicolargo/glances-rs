@@ -19,7 +19,7 @@
 | `/api/5/all/limits`      | GET    | Object: `{ "<plugin>": <limits>, … }` for every registered plugin that has at least one limit in force (§8.4) | `200` always (`{}` when none); never `503` |
 | `/api/5/all`             | GET    | Object: `{ "<plugin>": <envelope>, … }` | `200` (possibly partial — see §3) |
 | `/api/5/token`           | POST   | `{ "access_token": "<opaque>", "token_type": "bearer", "expires_in": <seconds> }` — trade the password for a Bearer token (§1.1) | `200`, `401` missing/wrong Basic credentials (or a Bearer token instead of them), `404` no password configured; never wakes a collector |
-| `/api/5/pluginslist`     | GET    | Sorted array of enabled plugin names: `["core","cpu","diskio","fs","ip","load","mem","memswap","network","now","percpu","quicklook","system","uptime","version"]` by default (`irq` is disabled by default)  | `200` |
+| `/api/5/pluginslist`     | GET    | Sorted array of enabled plugin names: `["core","cpu","diskio","fs","ip","load","mem","memswap","network","now","percpu","processcount","quicklook","system","uptime","version"]` by default (`irq` and `processlist` are disabled by default)  | `200` |
 | `/api/5/alert`           | GET    | Array of alert events, most-recent last (§8.3) | `200` always, `[]` when empty; never `503` — read-only, does not wake or wait on a collector |
 | `/status`                | GET    | `{ "status": "ok", "version": "5", "glances_version": "<glances-rs version>", "history": false }` | `200`; never wakes plugins, never requires auth |
 | `/healthz`               | GET    | Same body as `/status`                  | `200`; never wakes plugins, never requires auth |
@@ -107,7 +107,7 @@ top-level keys to the plugin's stats:
 The wrapping depends on the plugin's stat type:
 
 - **Object plugins** (`mem`, `cpu`, `load`, `system`, `uptime`, `memswap`,
-  `core`, `version`, `now`, `quicklook`, `ip`) —
+  `core`, `version`, `now`, `quicklook`, `ip`, `processcount`) —
   the stat fields sit at the **top level**, next to `time_since_update` and
   `_levels`. `_levels` is keyed by field name:
   ```json
@@ -117,7 +117,7 @@ The wrapping depends on the plugin's stat type:
   { "percent": 92.1, "time_since_update": 2.004,
     "_levels": { "percent": { "level": "critical", "prominent": true } } }
   ```
-- **Collection plugins** (`network`, `fs`, `diskio`, `percpu`, `irq`) — the per-item array is
+- **Collection plugins** (`network`, `fs`, `diskio`, `percpu`, `irq`, `processlist`) — the per-item array is
   placed under a **`data`** key; `_levels` is keyed by the stringified
   primary-key value, then field name (§8.2):
   ```json
@@ -130,7 +130,8 @@ marked *rate* (network `bytes_*`, diskio `read_*`/`write_*`, memswap
 a single value — the counter delta divided by `time_since_update`, to 1
 decimal. There is **no** `X_gauge` or `X_rate_per_sec` companion (that was the
 v4 shape); the per-item objects of a collection plugin carry no
-`time_since_update` either — it lives once at the envelope top level.
+`time_since_update` either — it lives once at the envelope top level (except
+`processlist`, §5.18, whose items repeat it as in Glances).
 
 ## 5. Payload schemas
 
@@ -587,6 +588,88 @@ One element per logical core; primary key `cpu_number` (zero-based index):
   never emitted and the Glances `public_*` options are not accepted.
 - Default refresh **60 s**, overridable by `[plugins.ip].refresh`.
 
+### 5.17 `processcount` — object, instantaneous
+
+```json
+{
+  "total": 392,
+  "running": 1,
+  "sleeping": 342,
+  "thread": 482,
+  "pid_max": 32768,
+  "sort_key": "cpu_percent",
+  "auto_sort": true,
+  "time_since_update": 2.003,
+  "_levels": {}
+}
+```
+
+- `running`/`sleeping` count the `R` and `S` states only, as Glances does:
+  idle kernel threads (`I`) and the other states appear in `total` alone.
+- `sort_key`/`auto_sort` are constant: `processlist` is always sorted by
+  `cpu_percent` (Glances can switch the key from its alerts or its UI).
+- **Independent of `processlist`**: in Glances this plugin drives the shared
+  process engine; here each one is woken and collected on its own.
+- **Container:** needs the host's PID namespace (`--pid host`); otherwise only
+  the container's own processes are counted.
+- **macOS/Windows:** `thread` and `pid_max` are `null`.
+
+### 5.18 `processlist` — collection plugin (items under `data`), rate
+
+```json
+{
+  "data": [
+    {
+      "pid": 1050, "name": "nginx", "username": "www-data", "status": "S",
+      "nice": 0, "num_threads": 12,
+      "cpu_percent": 2.0, "memory_percent": 0.749,
+      "cmdline": ["/usr/sbin/nginx", "-g", "daemon off;"],
+      "cpu_num": 0,
+      "memory_info": { "rss": 126382080, "vms": 405958656, "shared": 91815936,
+                       "text": 369782784, "lib": 0, "data": 682192896, "dirty": 0 },
+      "cpu_times": { "user": 1.57, "system": 0.66, "children_user": 71.31,
+                     "children_system": 8.58, "iowait": 0.0 },
+      "io_counters": [405123072, 1967960064, 405123072, 1967960064, 1],
+      "gids": { "real": 33, "effective": 33, "saved": 33 },
+      "time_since_update": 2.003, "key": "pid"
+    }
+  ],
+  "cpucore": 4,
+  "disable_virtual_memory": false,
+  "time_since_update": 2.003,
+  "_levels": {},
+  "_key": "pid"
+}
+```
+
+- **Disabled by default** (divergence from Glances): enable with
+  `[plugins.processlist] enabled = true`; otherwise `404` and absent from
+  `pluginslist`/`all`. Two reasons: its cost grows with the number of
+  processes (§5.18 is the heaviest payload, ~250 KB for 400 processes, also
+  carried by every `/all`), and **`cmdline` may contain secrets** passed as
+  arguments.
+- Every process, sorted by `cpu_percent` then `memory_percent`, descending.
+  There is no server-side limit, filter, sort option or pinned-process
+  `extended` view, and `show`/`hide` do not apply.
+- `cpu_percent` is relative to **one** core (it can exceed 100);
+  `memory_percent` is rounded to 3 decimals.
+- A process seen for the first time is listed at once, with `cpu_percent` 0.
+- `io_counters` is `[read, write, previous read, previous write, tag]`, in
+  cumulative bytes. The client derives the rate with `time_since_update`. Tag
+  `0` means "no rate": first sample of the process, or access denied
+  (`/proc/<pid>/io` is only readable by the owner or root).
+- `username`, `gids` and `cmdline` are cached for 60 s (Glances does the same),
+  sooner if the process changes its name. `username` is the numeric uid when
+  the account is unknown, which is the normal case in a container.
+- **Colour-only alerting:** `cpu_percent` and `memory_percent` are watched
+  (never prominent, 50/70/90 built-in defaults) and fill `_levels`, but
+  processlist **never writes to `/api/5/alert`** (Glances
+  `EMITS_ALERTS = False`). Glances' categorical lists on `username`, `status`
+  and `nice` are not supported.
+- **macOS/Windows:** `nice`, `num_threads`, `cpu_num` and `gids` are `null`,
+  `memory_info` has only `rss`/`vms`, and `cpu_times.user` holds the whole CPU
+  time (`system` is `0.0`).
+
 ---
 
 ## 6. Phase 1 spike findings (sysinfo 0.38, recorded 2026-06-12)
@@ -866,8 +949,9 @@ stays the raw transition-log contract.
   future.
 - Sorted ongoing first, newest first within each group.
 - `top` / `top_sort` are always `[]` / `null`: Glances fills them with the top
-  processes at alert time, and glances-rs has no process plugin. Kept for
-  payload-shape parity.
+  processes at alert time, which would need `processlist` to be running then;
+  it is disabled by default and collected lazily. Kept for payload-shape
+  parity.
 - `is_initializing` — `true` until some plugin has completed a collection
   cycle, i.e. while the engine cannot have produced anything: an empty
   `incidents` list is then **not** an all-clear. Because collection is lazy
@@ -891,7 +975,7 @@ key is present only when it applies to that field, absent otherwise:
 | key | type | when present |
 |---|---|---|
 | `description` | string | always |
-| `unit` | string | always — `bytes`, `percent`, `bytespers`, `bitpersecond`, `number`, `float`, `bool`, `string`, `seconds` |
+| `unit` | string | always — `bytes`, `percent`, `bytespers`, `bitpersecond`, `number`, `float`, `bool`, `string`, `seconds`, `hertz`, `numberpersecond`, plus `list`, `byte`, `second`, `boolean` in `processlist` |
 | `short_name` | string | when the field defines one |
 | `primary_key` | `true` | only on a collection plugin's key field |
 | `rate` | `true` | on per-second rate fields |
@@ -905,7 +989,7 @@ key is present only when it applies to that field, absent otherwise:
 **Omitted by design.** Glances also emits `history: true`,
 `strict_thresholds: true`, `top_processes_sort` and `threshold_field` on some
 fields. glances-rs implements no per-plugin history route, no
-strict-threshold semantics, no process plugin to sort and no alternative
+strict-threshold semantics, no process sorting by alert and no alternative
 threshold key names, so `/info` never emits those keys — it does not
 advertise a capability the server lacks.
 

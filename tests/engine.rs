@@ -136,13 +136,15 @@ async fn all_returns_every_registered_plugin() {
         "network",
         "now",
         "percpu",
+        "processcount",
         "quicklook",
         "version",
     ] {
         assert!(obj.contains_key(name), "/all missing {name}: {value}");
     }
-    // irq is disabled by default, as in Glances.
+    // Disabled by default: irq (as in Glances) and processlist (cost).
     assert!(!obj.contains_key("irq"), "/all must not carry irq: {value}");
+    assert!(!obj.contains_key("processlist"));
     assert!(obj["cpu"].is_object());
     assert!(obj["network"]["data"].is_array());
 }
@@ -319,6 +321,7 @@ async fn disabled_plugin_is_404_and_absent_from_pluginslist() {
             "network",
             "now",
             "percpu",
+            "processcount",
             "quicklook",
             "system",
             "uptime",
@@ -346,6 +349,7 @@ async fn pluginslist_lists_enabled_plugins() {
             "network",
             "now",
             "percpu",
+            "processcount",
             "quicklook",
             "system",
             "uptime",
@@ -370,12 +374,36 @@ async fn irq_is_disabled_by_default_and_can_be_enabled() {
 }
 
 #[tokio::test]
+async fn processlist_is_disabled_by_default_and_can_be_enabled() {
+    let (router, _) = make_app("");
+    let (status, _) = get(&router, "/api/5/processlist").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Colour-only: a threshold fills `_levels`, never the journal.
+    let (router, _) = make_app(
+        "[plugins.processlist]\nenabled = true\nmin_duration_seconds = 0.0\n\
+         [plugins.processlist.thresholds.memory_percent]\ncareful = 0.0",
+    );
+    let (status, value) = get(&router, "/api/5/processlist").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value["_key"], "pid");
+    let pid = value["data"][0]["pid"].to_string();
+    assert_eq!(value["_levels"][&pid]["memory_percent"]["level"], "careful");
+    let (_, alerts) = get(&router, "/api/5/alert").await;
+    assert_eq!(alerts, serde_json::json!([]));
+}
+
+#[tokio::test]
 async fn new_scalar_plugins_serve_their_fields() {
     let (router, _) = make_app("");
     for (plugin, fields) in [
         ("core", &["phys", "log"][..]),
         ("now", &["iso", "custom"][..]),
         ("version", &["version"][..]),
+        (
+            "processcount",
+            &["total", "running", "sleeping", "thread"][..],
+        ),
         ("ip", &["address", "mask", "mask_cidr"][..]),
         (
             "quicklook",

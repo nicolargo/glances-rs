@@ -15,6 +15,8 @@ pub mod memswap;
 pub mod network;
 pub mod now;
 pub mod percpu;
+pub mod processcount;
+pub mod processlist;
 pub mod quicklook;
 pub mod system;
 pub mod uptime;
@@ -22,6 +24,8 @@ pub mod version;
 
 #[cfg(target_os = "linux")]
 pub mod linux;
+#[cfg(target_os = "linux")]
+pub mod linux_proc;
 
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -104,6 +108,8 @@ pub enum PluginId {
     Network,
     Now,
     Percpu,
+    ProcessCount,
+    ProcessList,
     Quicklook,
     System,
     Uptime,
@@ -112,7 +118,7 @@ pub enum PluginId {
 
 impl PluginId {
     /// Every plugin this build exposes, sorted by name.
-    pub const ALL: [PluginId; 16] = [
+    pub const ALL: [PluginId; 18] = [
         PluginId::Core,
         PluginId::Cpu,
         PluginId::Diskio,
@@ -125,6 +131,8 @@ impl PluginId {
         PluginId::Network,
         PluginId::Now,
         PluginId::Percpu,
+        PluginId::ProcessCount,
+        PluginId::ProcessList,
         PluginId::Quicklook,
         PluginId::System,
         PluginId::Uptime,
@@ -145,6 +153,8 @@ impl PluginId {
             PluginId::Network => "network",
             PluginId::Now => "now",
             PluginId::Percpu => "percpu",
+            PluginId::ProcessCount => "processcount",
+            PluginId::ProcessList => "processlist",
             PluginId::Quicklook => "quicklook",
             PluginId::System => "system",
             PluginId::Uptime => "uptime",
@@ -167,6 +177,8 @@ impl PluginId {
             "network" => Some(PluginId::Network),
             "now" => Some(PluginId::Now),
             "percpu" => Some(PluginId::Percpu),
+            "processcount" => Some(PluginId::ProcessCount),
+            "processlist" => Some(PluginId::ProcessList),
             "quicklook" => Some(PluginId::Quicklook),
             "system" => Some(PluginId::System),
             "uptime" => Some(PluginId::Uptime),
@@ -176,9 +188,11 @@ impl PluginId {
     }
 
     /// Whether a plugin is served when its config section does not say
-    /// `enabled`. `irq` mirrors Glances' `[irq] disable=True` default.
+    /// `enabled`. `irq` mirrors Glances' `[irq] disable=True` default;
+    /// `processlist` is glances-rs' own choice: it costs more than every
+    /// other plugin together and exposes command lines.
     pub fn enabled_by_default(self) -> bool {
-        !matches!(self, PluginId::Irq)
+        !matches!(self, PluginId::Irq | PluginId::ProcessList)
     }
 
     /// Plugin-specific default collection period, in seconds, used when the
@@ -195,9 +209,12 @@ impl PluginId {
     /// `EMITS_ALERTS`). `percpu` and `quicklook` still colour their fields
     /// through `_levels`, but their signals are already alerted on by the
     /// `cpu`/`mem`/`memswap`/`load` plugins — journaling them would double
-    /// every event.
+    /// every event. `processlist` never alerts on an individual process.
     pub fn emits_alerts(self) -> bool {
-        !matches!(self, PluginId::Percpu | PluginId::Quicklook)
+        !matches!(
+            self,
+            PluginId::Percpu | PluginId::ProcessList | PluginId::Quicklook
+        )
     }
 
     /// The primary-key field name for a collection plugin's items, used to
@@ -210,6 +227,7 @@ impl PluginId {
             PluginId::Diskio => Some("disk_name"),
             PluginId::Irq => Some("irq_line"),
             PluginId::Percpu => Some("cpu_number"),
+            PluginId::ProcessList => Some("pid"),
             _ => None,
         }
     }
@@ -258,9 +276,10 @@ mod tests {
     }
 
     #[test]
-    fn irq_is_the_only_plugin_disabled_by_default() {
+    fn irq_and_processlist_are_disabled_by_default() {
         for id in PluginId::ALL {
-            assert_eq!(id.enabled_by_default(), id != PluginId::Irq);
+            let off = matches!(id, PluginId::Irq | PluginId::ProcessList);
+            assert_eq!(id.enabled_by_default(), !off);
         }
     }
 

@@ -25,6 +25,8 @@ use crate::plugins::memswap::MemSwapPlugin;
 use crate::plugins::network::NetworkPlugin;
 use crate::plugins::now::NowPlugin;
 use crate::plugins::percpu::PercpuPlugin;
+use crate::plugins::processcount::ProcessCountPlugin;
+use crate::plugins::processlist::ProcessListPlugin;
 use crate::plugins::quicklook::QuicklookPlugin;
 use crate::plugins::system::SystemPlugin;
 use crate::plugins::uptime::UptimePlugin;
@@ -137,6 +139,16 @@ fn spawn_plugin(app: &Arc<AppState>, id: PluginId, ready: watch::Sender<bool>) {
         }
         PluginId::Percpu => {
             tokio::spawn(plugin_loop(PercpuPlugin::new(&app.config), app, ready));
+        }
+        PluginId::ProcessCount => {
+            tokio::spawn(plugin_loop(
+                ProcessCountPlugin::new(&app.config),
+                app,
+                ready,
+            ));
+        }
+        PluginId::ProcessList => {
+            tokio::spawn(plugin_loop(ProcessListPlugin::new(&app.config), app, ready));
         }
         PluginId::Quicklook => {
             tokio::spawn(plugin_loop(QuicklookPlugin::new(&app.config), app, ready));
