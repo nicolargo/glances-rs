@@ -70,9 +70,18 @@ Configuration is an optional TOML file. glances-rs looks for it, in order:
 
 The first match wins; with no file found, the built-in defaults apply. A
 path given via `--config` or `GLANCES_RS_CONFIG` that does not exist is a
-startup error (no silent fallback). A fully commented example is in
-[`docs/glances-rs.example.toml`](docs/glances-rs.example.toml); the full
-API contract is in [`docs/api.md`](docs/api.md).
+startup error (no silent fallback).
+
+[`conf/glances-rs.conf`](conf/glances-rs.conf) is a ready-to-edit file: it
+lists every setting, commented out with its default value. Uncomment what you
+want to change (for instance `enabled = true` under `[plugins.processlist]`),
+then run:
+
+```sh
+glances-rs --config conf/glances-rs.conf
+```
+
+The full API contract is in [`docs/api.md`](docs/api.md).
 
 ## Securing the server
 
