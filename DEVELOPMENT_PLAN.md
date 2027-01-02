@@ -715,6 +715,11 @@ binary 1.86 → 1.96 MB.
 
 ## Glances v5 client compatibility and `cpu.total` realignment
 
+> Shipped as **v0.5.0** (2027-01-02), together with the seven plugins above
+> (`core`, `percpu`, `now`, `version`, `ip`, `irq`, `quicklook`),
+> `/api/5/{plugin}/limits`, `/api/5/all/limits`, opt-in built-in thresholds
+> and `/api/5/alert/incidents`.
+
 > Reference: Glances `develop` (v5.0.1 released), checked with the real
 > `glances.client.RemoteConnection`/`RemoteSource` of Glances 5.0.1 against
 > a glances-rs server, with and without a password.
