@@ -12,6 +12,7 @@ pub mod incidents;
 pub mod plugins;
 pub mod server;
 pub mod state;
+pub mod tokens;
 
 use config::Config;
 

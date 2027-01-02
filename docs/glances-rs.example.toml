@@ -21,6 +21,10 @@ password_env = "GLANCES_RS_PASSWORD"
 # Discouraged alternative — cleartext in the file (dev only). Mutually
 # exclusive with password_env:
 # password = "change-me"
+#
+# Lifetime, in minutes, of the Bearer tokens minted by POST /api/5/token
+# (what the Glances client uses once it has sent the password).
+token_expire_minutes = 60
 
 [security]
 # CORS allow-list of explicit origins. Empty = CORS fully closed.

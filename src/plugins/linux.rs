@@ -104,8 +104,9 @@ pub fn parse_proc_stat_percpu(content: &str) -> Vec<CpuSample> {
 /// psutil/Glances semantics: the denominator is the total jiffy delta, and
 /// `guest`/`guest_nice` are subtracted from `user`/`nice` because the
 /// kernel already counts guest time inside user time. `total` is the busy
-/// share, i.e. everything except `idle` (iowait counts as busy, matching
-/// Glances).
+/// share, i.e. everything except `idle` and `iowait`: time spent waiting for
+/// I/O is idle time for the CPU (it could run another task meanwhile), as in
+/// `top`, `htop`, `psutil.cpu_percent()` and Glances `busy_percent`.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct CpuPercents {
     pub total: f64,
@@ -139,7 +140,7 @@ pub fn cpu_percents(prev: &CpuSample, cur: &CpuSample) -> CpuPercents {
     }
     let pct = |x: f64| round1(x / total * 100.0);
     CpuPercents {
-        total: round1((total - idle) / total * 100.0),
+        total: round1(((total - idle - iowait) / total * 100.0).max(0.0)),
         user: pct((user - guest).max(0.0)),
         nice: pct((nice - guest_nice).max(0.0)),
         system: pct(system),
@@ -646,6 +647,24 @@ softirq 35833 100 200
         assert_eq!(p.system, 5.0);
         assert_eq!(p.idle, 85.0);
         assert_eq!(p.total, 15.0); // 100 - idle
+    }
+
+    #[test]
+    fn cpu_percents_total_excludes_iowait() {
+        let prev = CpuSample::default();
+        let cur = CpuSample {
+            user: 100,
+            system: 100,
+            idle: 500,
+            iowait: 300,
+            ..Default::default()
+        };
+        // deltas: user 100, system 100, idle 500, iowait 300, total 1000.
+        // Waiting for I/O is idle time for the CPU (Glances busy_percent).
+        let p = cpu_percents(&prev, &cur);
+        assert_eq!(p.iowait, 30.0);
+        assert_eq!(p.idle, 50.0);
+        assert_eq!(p.total, 20.0); // 100 - idle - iowait
     }
 
     #[test]

@@ -2,9 +2,8 @@
 
 use crate::config::Config;
 use crate::state::AppState;
-use axum::Router;
-use axum::http::StatusCode;
 use axum::routing::get;
+use axum::{Json, Router};
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -48,10 +47,24 @@ pub fn check_security(bind: IpAddr, password: Option<&str>) -> Result<(), Startu
 /// sub-router, merged outside the `/api/5` middleware stack, so the auth,
 /// CORS and trusted-host layers added in Phase 6 can never cover them —
 /// and they never touch plugin state, so they can never wake a collector.
+///
+/// Body: the Glances v5 probe payload. The Glances client's first call is
+/// `GET /status`, and it refuses a server whose `version` is not `"5"`.
+/// `glances_version` is glances-rs's own version (like the `version`
+/// plugin) and `history` is `false`: glances-rs records no history.
 fn probes_router() -> Router {
     Router::new()
-        .route("/status", get(|| async { StatusCode::OK }))
-        .route("/healthz", get(|| async { StatusCode::OK }))
+        .route("/status", get(status_payload))
+        .route("/healthz", get(status_payload))
+}
+
+async fn status_payload() -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "status": "ok",
+        "version": "5",
+        "glances_version": env!("CARGO_PKG_VERSION"),
+        "history": false,
+    }))
 }
 
 /// Full application router: inert probes + the `/api/5` sub-router.

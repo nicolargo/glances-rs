@@ -143,7 +143,7 @@ The server is therefore a **state machine**: each plugin is independently
 | Async traits   | **async-trait**       | `async fn` in the `Plugin` trait.               |
 | Logging        | **tracing / tracing-subscriber** | Structured, leveled logs; `RUST_LOG` control.|
 
-**Deliberately excluded from v1:** `jsonwebtoken` (Basic-only auth — section 7),
+**Deliberately excluded from v1:** `jsonwebtoken` (Bearer tokens are opaque — section 7.2),
 `schemars` (`/info` route deferred — section 6), any TLS crate (TLS delegated
 to a reverse proxy — section 7).
 
@@ -349,7 +349,8 @@ unchanged.
 | `GET /api/5/:plugin/info` | One plugin's static field schema (§5.7). |
 | `GET /api/5/all`       | All plugins at once.                     |
 | `GET /api/5/pluginslist` | List of available plugin names.        |
-| `GET /status`          | Liveness probe.                          |
+| `POST /api/5/token`    | Trade the password for a Bearer token (§7.2). |
+| `GET /status`          | Liveness probe (Glances v5 probe body).  |
 | `GET /healthz`         | Liveness probe.                          |
 
 A **single** dynamic route `/api/5/:plugin` handles all four plugins; the
@@ -426,17 +427,31 @@ intention. A log warning (the Glances approach) scrolls past and is ignored; a
 refusal forces a conscious decision. This is the single most important line of
 the security layer.
 
-### 7.2 Authentication — Basic only in v1
+### 7.2 Authentication — Basic, plus opaque Bearer tokens
 
-**Decision: HTTP Basic only.** JWT/Bearer is deferred (removes the
-`jsonwebtoken` dependency and the entire `alg: none` validation pitfall).
+**Decision: HTTP Basic, plus Bearer tokens minted by `POST /api/5/token`.**
+Basic alone was the v1 decision; it is not enough since the Glances v5
+client (`glances -c`) always trades its password for a token first, and
+gives up on any answer other than a token, `401` or `404`.
+
+The tokens are **opaque**, not JWTs: 32 bytes from the OS random source
+(`getrandom`), hex-encoded, held in a bounded in-memory table (64 entries,
+expired ones pruned on every issue, then the oldest evicted) with their
+expiry (`[server].token_expire_minutes`, default 60). The client never
+decodes the token, so a JWT would buy nothing and would bring back the
+`jsonwebtoken` dependency, a signing key to configure and the `alg: none`
+pitfall. Tokens die with the process, like Glances' default random key.
+Bearer is checked before Basic, so a `Bearer …` header is never read as
+Basic; a token is compared with `constant_time_eq` against every live entry,
+without stopping early. `/api/5/token` accepts Basic credentials only, so a
+token cannot renew itself.
 
 - Auth is a `tower-http` middleware on the `/api/5/` sub-router — one control
   point, not per-handler.
 - Password comparison **must** use `constant_time_eq` — a naive `==` leaks the
   secret byte-by-byte via a timing side channel.
 - `401` responses must include the `WWW-Authenticate: Basic realm="..."`
-  header.
+  header (`WWW-Authenticate: Bearer` for a rejected token).
 - When no password is configured, the auth middleware allows the request —
   this is safe *only* because the 7.1 startup check has already proven the
   bind is loopback. Comment this invariant in the code; it looks like a hole

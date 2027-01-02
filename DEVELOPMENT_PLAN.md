@@ -713,11 +713,33 @@ version bumped to `0.4.2`.
 3.4 MiB, peak at 10 req/s 3.9 → 4.1 MiB with 15 plugins instead of 9; release
 binary 1.86 → 1.96 MB.
 
+## Glances v5 client compatibility and `cpu.total` realignment
+
+> Reference: Glances `develop` (v5.0.1 released), checked with the real
+> `glances.client.RemoteConnection`/`RemoteSource` of Glances 5.0.1 against
+> a glances-rs server, with and without a password.
+
+- [x] **`/status` and `/healthz` body** — the Glances v5 probe payload
+      (`status`, `version: "5"`, `glances_version`, `history: false`). The
+      client's first call; an empty body made it refuse glances-rs outright.
+- [x] **`POST /api/5/token` + Bearer auth** (ARCHITECTURE.md §7.2) — opaque
+      tokens from `getrandom`, bounded in-memory table,
+      `[server].token_expire_minutes` (default 60). `404` without a password,
+      which the client reads as "no auth". Was `405`, which made a
+      password-protected glances-rs unusable from the client.
+- [x] **`cpu.total` excludes `iowait`** — Glances `develop` computes
+      `100 - idle - iowait` (`cpu_sampler.busy_percent`, as `top`/`htop`);
+      glances-rs counted iowait as busy. Fixed in `linux::cpu_percents`, so
+      `cpu.total`, `percpu.total`, `quicklook.cpu` and
+      `quicklook.percpu[].total` all follow. macOS/Windows use `sysinfo`'s
+      global usage (no iowait there) and are unchanged.
+
 ## Out of scope (deferred beyond v0.3.0)
 
 Tracked for later iterations, deliberately **not** in v0.3.0:
 the `sensors` plugin (§6.1, §8); `/api/5/config` (§6.1, needs the
-public-view filter of §7.6); JWT/Bearer auth (§7.2); in-binary TLS (§7.5).
+public-view filter of §7.6); in-binary TLS (§7.5). (Bearer auth landed
+with Glances client compatibility, below.)
 
 ## Open questions → where they get answered
 

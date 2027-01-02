@@ -10,10 +10,11 @@ use crate::config::Thresholds;
 use crate::plugins::PluginId;
 use crate::plugins::fields::{FieldInfo, alert_fields, fields};
 use crate::state::AppState;
+use axum::extract::Request;
 use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use bytes::Bytes;
 use serde_json::{Map, Value, json};
@@ -25,6 +26,7 @@ use tokio::task::JoinSet;
 /// they are never covered by these layers (§6.4).
 pub fn api_router(app: Arc<AppState>) -> Router {
     let routes = Router::new()
+        .route("/api/5/token", post(issue_token))
         .route("/api/5/pluginslist", get(plugins_list))
         .route("/api/5/all", get(all_stats))
         .route("/api/5/alert", get(alert_history))
@@ -36,6 +38,41 @@ pub fn api_router(app: Arc<AppState>) -> Router {
         .route("/api/5/{plugin}", get(plugin_stats))
         .with_state(app.clone());
     security::apply_security(routes, app)
+}
+
+/// `POST /api/5/token` — trade the password for a Bearer token (§7.2), the
+/// first call of a Glances v5 client (`glances -c`) when a password is set.
+///
+/// - No password configured ⇒ `404`: there is nothing to authenticate, and
+///   the Glances client reads a `404` as "go on without a token".
+/// - The auth layer has already checked the credentials; this route also
+///   insists they were **Basic**, so a token cannot mint its own successor
+///   (the client asks again with the password when its token expires).
+/// - Inert: never wakes or waits on a collector.
+async fn issue_token(State(app): State<Arc<AppState>>, request: Request) -> Response {
+    if app.config.server.password.is_none() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "detail": "token auth not configured" })),
+        )
+            .into_response();
+    }
+    if security::bearer_token(&request).is_some() {
+        return security::unauthorized();
+    }
+    match app.tokens.issue() {
+        Some(token) => Json(json!({
+            "access_token": token,
+            "token_type": "bearer",
+            "expires_in": app.tokens.ttl_secs(),
+        }))
+        .into_response(),
+        None => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "detail": "random source unavailable" })),
+        )
+            .into_response(),
+    }
 }
 
 /// `GET /api/5/pluginslist` — sorted names of the plugins this server

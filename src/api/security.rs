@@ -1,6 +1,6 @@
 //! Security middleware (ARCHITECTURE.md §7) for the `/api/5` sub-router:
-//! HTTP Basic auth (constant-time comparison), a CORS allow-list (never a
-//! wildcard), and trusted-`Host` validation. The probes live in a separate
+//! HTTP Basic or Bearer auth (constant-time comparison), a CORS allow-list
+//! (never a wildcard), and trusted-`Host` validation. The probes live in a separate
 //! router and are never wrapped by these layers (§6.4).
 
 use crate::state::AppState;
@@ -25,7 +25,7 @@ pub fn apply_security(router: Router, app: Arc<AppState>) -> Router {
 }
 
 // ---------------------------------------------------------------------------
-// Basic auth (§7.2)
+// Basic / Bearer auth (§7.2)
 // ---------------------------------------------------------------------------
 
 async fn require_auth(State(app): State<Arc<AppState>>, request: Request, next: Next) -> Response {
@@ -36,15 +36,37 @@ async fn require_auth(State(app): State<Arc<AppState>>, request: Request, next: 
         // here with no password means the server is loopback-only. Do not
         // "fix" this into a deny without revisiting that invariant.
         None => next.run(request).await,
-        Some(expected) => match basic_password(&request) {
-            Some(provided) if constant_time_eq(provided.as_bytes(), expected.as_bytes()) => {
-                next.run(request).await
+        Some(expected) => {
+            // Bearer first, so a `Bearer …` header is never read as Basic
+            // (Glances v5 §4.3). Tokens come from `POST /api/5/token`.
+            if let Some(token) = bearer_token(&request) {
+                return if app.tokens.verify(token) {
+                    next.run(request).await
+                } else {
+                    unauthorized_bearer()
+                };
             }
-            // constant_time_eq, never `==`: a naive compare leaks the secret
-            // byte-by-byte through a timing side channel (§7.2).
-            _ => unauthorized(),
-        },
+            match basic_password(&request) {
+                Some(provided) if constant_time_eq(provided.as_bytes(), expected.as_bytes()) => {
+                    next.run(request).await
+                }
+                // constant_time_eq, never `==`: a naive compare leaks the
+                // secret byte-by-byte through a timing side channel (§7.2).
+                _ => unauthorized(),
+            }
+        }
     }
+}
+
+/// The token of an `Authorization: Bearer <token>` header.
+pub(crate) fn bearer_token(request: &Request) -> Option<&str> {
+    request
+        .headers()
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+        .map(str::trim)
 }
 
 /// Extract the password from an `Authorization: Basic <base64(user:pass)>`
@@ -63,7 +85,15 @@ fn basic_password(request: &Request) -> Option<String> {
     Some(password.to_owned())
 }
 
-fn unauthorized() -> Response {
+fn unauthorized_bearer() -> Response {
+    (
+        StatusCode::UNAUTHORIZED,
+        [(header::WWW_AUTHENTICATE, "Bearer")],
+    )
+        .into_response()
+}
+
+pub(crate) fn unauthorized() -> Response {
     (
         StatusCode::UNAUTHORIZED,
         // The challenge header is mandatory on a 401 (§7.2).
@@ -130,7 +160,8 @@ fn cors_layer(origins: &[String]) -> CorsLayer {
     let allowed: Vec<_> = origins.iter().filter_map(|o| o.parse().ok()).collect();
     CorsLayer::new()
         .allow_origin(allowed)
-        .allow_methods([Method::GET])
+        // POST: `/api/5/token` only; every other route is GET.
+        .allow_methods([Method::GET, Method::POST])
         .allow_headers([header::AUTHORIZATION])
         // Safe with an explicit origin list (never with a wildcard).
         .allow_credentials(true)
@@ -173,6 +204,15 @@ mod tests {
             basic_password(&request_with_auth(&format!("Basic {no_colon}"))),
             None
         );
+    }
+
+    #[test]
+    fn bearer_token_extracts_the_token() {
+        assert_eq!(
+            bearer_token(&request_with_auth("Bearer abc123")),
+            Some("abc123")
+        );
+        assert_eq!(bearer_token(&request_with_auth("Basic abc123")), None);
     }
 
     #[test]
